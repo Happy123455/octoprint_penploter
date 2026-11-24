@@ -1588,6 +1588,13 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                                     <span id="fpsTiltRangeVal" class="font-mono text-[10px] text-indigo-300 font-bold w-12">±5 mm</span>
                                     <span id="tiltLive" class="font-mono text-[10px] text-slate-500 ml-auto"></span>
                                 </div>
+                                <div id="glideControls" class="hidden w-full flex flex-wrap items-center gap-1.5" title="Hold the phone flat, 5-20 cm above a desk or patterned surface, and slide it: the back camera watches the surface move and the pen follows (phone right = pen right). Double-tap or Volume down locks the point.">
+                                    <button id="btnGlideToggle" type="button" class="btn btn-sm btn-secondary px-2">🖐 Glide aim: off</button>
+                                    <span class="text-[11px] text-slate-400 font-medium ml-1">Speed</span>
+                                    <input type="range" id="fpsGlideGain" min="0.02" max="1" step="0.01" value="0.2" class="w-20 accent-indigo-500 cursor-pointer" />
+                                    <span id="fpsGlideGainVal" class="font-mono text-[10px] text-indigo-300 font-bold w-14">0.20</span>
+                                    <span id="glideLive" class="font-mono text-[10px] text-slate-500 ml-auto"></span>
+                                </div>
                                 <div id="hudMessage" class="w-full text-[10px] text-slate-400 truncate min-h-[14px]" aria-live="polite"></div>
                                 <div class="flex items-center gap-2">
                                     <button id="btnLockFpsPoint" type="button" class="btn btn-sm btn-go hidden" title="Lock the pen position as this calibration point">
@@ -11152,14 +11159,8 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
                         "G28",
                         `G0 X${parkX.toFixed(2)} Y${parkY.toFixed(2)} F3600`
                     ];
-                    fetch(`${url}/api/printer/command`, {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'X-Api-Key': apiKey
-                        },
-                        body: JSON.stringify({ commands })
-                    }).catch(() => {});
+                    cancelPendingJog();
+                    sendJogGCodeCommands(commands);
                 }
             }
 
@@ -11450,24 +11451,106 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
             }
         }
 
-        function sendJogGCodeCommands(commands) {
+        // --- ONE ORDERED QUEUE FOR PRINTER MOVES ---
+        // Every move goes through here, one request at a time and in order. Separate requests used to race each
+        // other: an aiming move still on its way could reach OctoPrint after the jump to the next calibration
+        // point and drag the lowered pen back to the previous one. Aiming moves (jogs) are "latest wins": only the
+        // newest target is kept, and it is sent only when the printer has nearly finished the move before it
+        // (estimated from distance, feedrate and acceleration), so moves never pile up in the printer's buffer
+        // and the pen follows the finger / phone with no backlog. Any other command (lift, lower, travel, capture)
+        // goes out after the jog in hand is cancelled or flushed.
+        const printerQ = { items: [], jog: null, inflight: false, busyUntil: 0, pos: { x: null, y: null, z: null }, abs: true, feed: 3000, timer: null };
+        const PQ_ACCEL = 600;      // mm/s², a cautious figure for a Kobra Neo-class printer
+        const PQ_Z_SPEED = 8;      // mm/s, Z is slow on lead screws
+        const PQ_LEAD = 0.04;      // s: send the next jog this long before the previous move should end
+        function pqMoveTime(d, v) {
+            if (d <= 0 || v <= 0) return 0;
+            return d >= v * v / PQ_ACCEL ? d / v + v / PQ_ACCEL : 2 * Math.sqrt(d / PQ_ACCEL);
+        }
+        // seconds the printer will be busy with these commands; also advances the queue's idea of the position
+        function pqEstimate(commands) {
+            let t = 0;
+            const p = printerQ.pos;
+            for (const raw of commands) {
+                const line = String(raw).replace(/;.*$/, '').trim().toUpperCase();
+                if (line === 'G90') { printerQ.abs = true; continue; }
+                if (line === 'G91') { printerQ.abs = false; continue; }
+                if (/^G28/.test(line)) { t += 15; p.x = 0; p.y = 0; p.z = 0; continue; }
+                if (!/^G[01]\b/.test(line)) { t += 0.02; continue; }
+                const v = k => { const m = line.match(new RegExp(k + '(-?\\d*\\.?\\d+)')); return m ? parseFloat(m[1]) : null; };
+                const F = v('F');
+                if (F) printerQ.feed = F;
+                const nx = v('X'), ny = v('Y'), nz = v('Z');
+                const tx = nx === null ? p.x : printerQ.abs ? nx : (p.x || 0) + nx;
+                const ty = ny === null ? p.y : printerQ.abs ? ny : (p.y || 0) + ny;
+                const tz = nz === null ? p.z : printerQ.abs ? nz : (p.z || 0) + nz;
+                // unknown start (just after loading the page): the pen is usually near where the page thinks it is
+                const sx = p.x ?? jogVirtualX, sy = p.y ?? jogVirtualY, sz = p.z ?? jogVirtualZ;
+                const dxy = Math.hypot((tx ?? sx) - sx, (ty ?? sy) - sy);
+                const dz = Math.abs((tz ?? sz) - sz);
+                t += Math.max(pqMoveTime(dxy, printerQ.feed / 60), dz / Math.min(PQ_Z_SPEED, printerQ.feed / 60)) + 0.015;
+                p.x = tx; p.y = ty; p.z = tz;
+            }
+            return t;
+        }
+        function pqPump() {
+            clearTimeout(printerQ.timer);
+            printerQ.timer = null;
+            if (printerQ.inflight) return;
+            let item = printerQ.items.shift();
+            if (!item && printerQ.jog) {
+                const wait = printerQ.busyUntil - PQ_LEAD - performance.now() / 1000;
+                if (wait > 0) { printerQ.timer = setTimeout(pqPump, wait * 1000); return; }
+                const j = printerQ.jog;
+                printerQ.jog = null;
+                if (printerQ.pos.x !== null && Math.abs(printerQ.pos.x - j.x) < 0.005 && Math.abs(printerQ.pos.y - j.y) < 0.005) return pqPump();
+                item = { commands: ['G90', `G0 X${j.x.toFixed(2)} Y${j.y.toFixed(2)} F${j.feed}`] };
+            }
+            if (!item) return;
             const url = getCleanOctoprintUrl();
             const apiKey = octoprintApiKeyInput.value.trim();
-            if (!url) {
+            if (!url) { printerQ.items = []; printerQ.jog = null; return; }
+            const now = performance.now() / 1000;
+            printerQ.busyUntil = Math.max(now, printerQ.busyUntil) + pqEstimate(item.commands);
+            printerQ.inflight = true;
+            // a request that hangs must not hold up every later move
+            const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const guard = setTimeout(() => { if (ctl) ctl.abort(); }, 4000);
+            let done = false;
+            const finish = () => { if (done) return; done = true; clearTimeout(guard); printerQ.inflight = false; pqPump(); };
+            setTimeout(finish, 4500);
+            fetch(`${url}/api/printer/command`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Api-Key': apiKey },
+                body: JSON.stringify({ commands: item.commands }),
+                signal: ctl ? ctl.signal : undefined
+            }).then(r => { if (!r.ok) console.error("Printer command refused: HTTP " + r.status); })
+              .catch(err => console.error("Failed to send printer commands:", err))
+              .finally(finish);
+        }
+        // an aiming move: only the newest target matters
+        function queueJogTo(x, y, feed = 6000) {
+            printerQ.jog = { x, y, feed };
+            pqPump();
+        }
+        // forget an aiming move that hasn't gone out yet (before a jump / travel)
+        function cancelPendingJog() {
+            printerQ.jog = null;
+        }
+        // send an aiming move that hasn't gone out yet ahead of the next command (before a capture lifts the pen)
+        function flushPendingJog() {
+            const j = printerQ.jog;
+            if (!j) return;
+            printerQ.jog = null;
+            printerQ.items.push({ commands: ['G90', `G0 X${j.x.toFixed(2)} Y${j.y.toFixed(2)} F${j.feed}`] });
+        }
+        function sendJogGCodeCommands(commands) {
+            if (!getCleanOctoprintUrl()) {
                 showToast("Enter OctoPrint API URL to control printer", "warning");
                 return;
             }
-            
-            fetch(`${url}/api/printer/command`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-Api-Key': apiKey
-                },
-                body: JSON.stringify({ commands })
-            }).catch(err => {
-                console.error("Failed to send jog commands:", err);
-            });
+            printerQ.items.push({ commands });
+            pqPump();
         }
 
         // --- PEN HEIGHT WHILE AIMING AT CALIBRATION POINTS ---
@@ -11570,6 +11653,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         // height. The pen is lowered again at the destination when it was lowered before, or when opts.aim asks
         // for it (automatic steps between calibration points) and "Lower at each point" is on.
         function moveSafely(x, y, opts = {}) {
+            cancelPendingJog();   // a stale aiming move must never follow this travel
             const clampedX = Math.max(-16.6, Math.min(220.0, x));
             const clampedY = Math.max(0.0, Math.min(220.0, y));
             const dist = Math.hypot(clampedX - jogVirtualX, clampedY - jogVirtualY);
@@ -11660,6 +11744,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         }
 
         function captureCalibPoint(index) {
+            flushPendingJog();   // the pen must actually be where the point is recorded before it lifts
             document.getElementById(`calibP${index}X`).value = jogVirtualX.toFixed(2);
             document.getElementById(`calibP${index}Y`).value = jogVirtualY.toFixed(2);
             updateCalibLabels();
@@ -11969,6 +12054,8 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
             if (instruction) {
                 if (fpsIsAutomatingJump) {
                     instruction.innerHTML = `<span class="text-amber-400 font-bold animate-pulse">Running automated jump travel...</span>`;
+                } else if (typeof glide !== 'undefined' && glide.on) {
+                    instruction.innerHTML = `Slide the phone over the desk to move the pen • drag also works • <span class="text-amber-300 font-bold">Double-tap</span> or <span class="text-amber-300 font-bold">Vol −</span> to lock`;
                 } else if (fpsIsTouch && typeof tiltAim !== 'undefined' && tiltAim.on) {
                     instruction.innerHTML = `Tilt the phone to hover the pen • drag to move the point • <span class="text-amber-300 font-bold">Double-tap</span>${window.PlotterNative ? ' or <span class="text-amber-300 font-bold">Vol −</span>' : ''} to lock`;
                 } else if (fpsIsTouch) {
@@ -12037,6 +12124,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
             isFpsCalibMode = false;
             fpsIsAutomatingJump = false;
             tiltAimStop();
+            glideStop();
             
             const hud = document.getElementById('fpsCalibHud');
             if (hud) hud.classList.add('hidden');
@@ -12092,23 +12180,9 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
             }, jumpDelay + 400);
         }
 
-        // At most one jog request in flight and one every 70 ms; the latest position always gets sent (a timer
-        // covers the case where movement stops inside the 70 ms window, which used to drop the final move).
-        let fpsJogTimer = null;
+        // Aiming moves go through the printer queue (latest target wins, paced to the printer's real speed)
         function scheduleFpsThrottledJog(x, y) {
-            fpsPendingCoords = { x, y };
-            if (fpsIsSendingJog) return;   // dispatched when the current request finishes
-            const wait = 70 - (performance.now() - fpsLastJogTime);
-            if (wait > 0) {
-                if (!fpsJogTimer) {
-                    fpsJogTimer = setTimeout(() => {
-                        fpsJogTimer = null;
-                        if (!fpsIsSendingJog) dispatchFpsJog();
-                    }, wait);
-                }
-                return;
-            }
-            dispatchFpsJog();
+            queueJogTo(x, y);
         }
 
         // One cursor redraw per display frame, however many move events arrive.
@@ -12119,42 +12193,6 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
             requestAnimationFrame(() => {
                 cursorRenderQueued = false;
                 renderPreview({ cursorOnly: true });
-            });
-        }
-
-        function dispatchFpsJog() {
-            if (!fpsPendingCoords) return;
-            const target = fpsPendingCoords;
-            fpsPendingCoords = null;
-            fpsLastJogTime = performance.now();
-            fpsIsSendingJog = true;
-            
-            const url = getCleanOctoprintUrl();
-            const apiKey = octoprintApiKeyInput.value.trim();
-            if (!url) {
-                fpsIsSendingJog = false;
-                return;
-            }
-            
-            fetch(`${url}/api/printer/command`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-Api-Key': apiKey
-                },
-                body: JSON.stringify({
-                    commands: [
-                        "G90",
-                        `G0 X${target.x.toFixed(2)} Y${target.y.toFixed(2)} F3000`
-                    ]
-                })
-            })
-            .catch(() => {})
-            .finally(() => {
-                fpsIsSendingJog = false;
-                if (fpsPendingCoords) {
-                    setTimeout(dispatchFpsJog, 40);
-                }
             });
         }
 
@@ -12309,6 +12347,9 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         function tiltAimShow() {
             const box = document.getElementById('tiltControls');
             if (box) box.classList.toggle('hidden', !(fpsIsTouch || (window.PlotterNative && window.PlotterNative.startTilt)) || !tiltAvailable());
+            document.getElementById('glideControls')?.classList.toggle('hidden', !(window.PlotterNative && window.PlotterNative.startGlide));
+            if (safeGetItem('plotter_glide_on') === '1' && window.PlotterNative && window.PlotterNative.startGlide) glideStart();
+            else glideUi();
             if (safeGetItem('plotter_tilt_on') === '1' && (fpsIsTouch || window.PlotterNative)) tiltAimStart();
             else tiltAimUi();
         }
@@ -12337,6 +12378,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         window.__plotterTiltQ = (w, x, y, z) => tiltSample([w, x, y, z], 'app');
         async function tiltAimStart() {
             if (tiltAim.on) return;
+            if (typeof glide !== 'undefined' && glide.on) glideStop(false);
             Object.assign(tiltAim, { on: true, ref: null, ax: jogVirtualX, ay: jogVirtualY, ox: 0, oy: 0, sentX: null, sentY: null, recenter: false, source: null, last: performance.now() });
             safeSetItem('plotter_tilt_on', '1');
             tiltAimUi();
@@ -12430,6 +12472,91 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
             hapticTick(15);
             hudMessage('Re-centred: this hold is now level.');
         });
+
+        // --- Glide aiming: slide the phone, the pen follows (phone app only) ---
+        // The app's back camera tracks the surface under the phone like an optical mouse and reports how far the
+        // picture moved each frame (in pixels of a 160-pixel-wide view, already turned to the screen's axes).
+        // The surface sliding left means the phone moved right, so the pen moves right; "Speed" is mm of pen per
+        // pixel. Drag and double-tap keep working; tilt aiming is switched off while gliding.
+        const glide = { on: false, gain: 0.2, frames: 0, lost: 0, lastMsg: 0 };
+        {
+            const saved = parseFloat(safeGetItem('plotter_glide_gain'));
+            if (saved >= 0.02 && saved <= 1) glide.gain = saved;
+            const r = document.getElementById('fpsGlideGain'), v = document.getElementById('fpsGlideGainVal');
+            const show = () => { if (v) v.textContent = `${glide.gain.toFixed(2)}`; };
+            if (r) {
+                r.value = glide.gain;
+                r.addEventListener('input', () => {
+                    glide.gain = parseFloat(r.value) || 0.2;
+                    safeSetItem('plotter_glide_gain', String(glide.gain));
+                    show();
+                });
+            }
+            show();
+        }
+        function glideUi() {
+            const b = document.getElementById('btnGlideToggle');
+            if (b) {
+                b.textContent = glide.on ? '🖐 Glide aim: on' : '🖐 Glide aim: off';
+                b.className = 'btn btn-sm px-2 ' + (glide.on ? 'btn-go' : 'btn-secondary');
+            }
+            const live = document.getElementById('glideLive');
+            if (live && !glide.on) live.textContent = '';
+        }
+        function glideStart() {
+            if (glide.on || !(window.PlotterNative && window.PlotterNative.startGlide)) return;
+            if (tiltAim.on) tiltAimStop(false);
+            Object.assign(glide, { on: true, frames: 0, lost: 0, ax: 0, ay: 0 });
+            safeSetItem('plotter_glide_on', '1');
+            window.PlotterNative.startGlide();
+            glideUi();
+            updateFpsHud();
+            hudMessage('Glide aiming: hold the phone flat over the desk and slide it. Double-tap locks.');
+            setTimeout(() => {
+                if (glide.on && !glide.frames) showToast("No camera picture yet: allow camera access for Pen Plotter, then try again.", "warning");
+            }, 3000);
+        }
+        function glideStop(keepPref) {
+            if (glide.on) { try { window.PlotterNative.stopGlide(); } catch (e) {} }
+            glide.on = false;
+            if (keepPref === false) safeSetItem('plotter_glide_on', '0');
+            glideUi();
+            if (isFpsCalibMode) updateFpsHud();
+        }
+        // called by the app ~30 times a second: picture shift (fx, fy) in pixels, quality 0..1
+        window.__plotterGlide = (fx, fy, q) => {
+            if (!glide.on || !isFpsCalibMode) return;
+            glide.frames++;
+            const live = document.getElementById('glideLive');
+            if (q < 0.25) {
+                glide.lost++;
+                if (live) live.textContent = 'can’t see the surface';
+                return;
+            }
+            if (fpsIsAutomatingJump) return;
+            // camera noise: shifts are collected in a fading total that only acts past 0.3 px, so a phone lying
+            // still never creeps the pen, while a real slide (a pixel or more per frame) acts at once
+            glide.ax = (glide.ax || 0) * 0.85 + fx;
+            glide.ay = (glide.ay || 0) * 0.85 + fy;
+            if (live) live.textContent = `tracking ${Math.round(q * 100)}%`;
+            const STEP = 0.3;
+            fx = Math.abs(glide.ax) >= STEP ? glide.ax : 0;
+            fy = Math.abs(glide.ay) >= STEP ? glide.ay : 0;
+            if (fx) glide.ax = 0;
+            if (fy) glide.ay = 0;
+            if (!fx && !fy) return;
+            const nx = Math.max(-16.6, Math.min(220.0, jogVirtualX - fx * glide.gain));
+            const ny = Math.max(0.0, Math.min(220.0, jogVirtualY + fy * glide.gain));
+            if (Math.abs(nx - jogVirtualX) < 0.01 && Math.abs(ny - jogVirtualY) < 0.01) return;
+            jogVirtualX = Math.round(nx * 100) / 100;
+            jogVirtualY = Math.round(ny * 100) / 100;
+            updateVirtualUI();
+            updateFpsHud();
+            requestCursorRender();
+            scheduleFpsThrottledJog(jogVirtualX, jogVirtualY);
+        };
+        document.getElementById('btnGlideToggle')?.addEventListener('click', () => { if (glide.on) glideStop(false); else glideStart(); });
+
         // phone app: Volume down locks the point, Volume up re-centres the tilt (returns true when it was used)
         window.__plotterVolumeKey = (key) => {
             if (!isFpsCalibMode) return false;
@@ -15740,7 +15867,7 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
         // Most settings live only in their controls, and blocks weren't saved at all, so neither survived a reload
         // or reached another device. All controls with an id (minus one-off fields like the import box) are saved
         // as 'plotter_form_state', blocks as 'plotter_blocks'; both are restored on load and synced live.
-        const FORM_SKIP = /^(graph(Title|XLabel|YLabel|Data|XScale|YScale|XStart|YStart|Curve|Marker|Hatch|BarWidth|LabelSize|Legend|ShowScale|TouchUp|ImportFile)|textInput|octoprintUrl|octoprintApiKey|geminiApiKey|profileSelect|newProfileName|inputNewChar|txtCustomPrompt|activeTableSelect|textBlockInput|img[A-Z]\w*|jogVirtual\w*|fpsSensitivityRange|fpsTiltRange|keepPrinterConnected|pages(Import|Export)\w*|mathCompact)$/;
+        const FORM_SKIP = /^(graph(Title|XLabel|YLabel|Data|XScale|YScale|XStart|YStart|Curve|Marker|Hatch|BarWidth|LabelSize|Legend|ShowScale|TouchUp|ImportFile)|textInput|octoprintUrl|octoprintApiKey|geminiApiKey|profileSelect|newProfileName|inputNewChar|txtCustomPrompt|activeTableSelect|textBlockInput|img[A-Z]\w*|jogVirtual\w*|fpsSensitivityRange|fpsTiltRange|fpsGlideGain|keepPrinterConnected|pages(Import|Export)\w*|mathCompact)$/;
         function syncableControls() {
             return [...document.querySelectorAll('input[id], select[id], textarea[id]')]
                 .filter(el => el.type !== 'file' && el.type !== 'button' && !FORM_SKIP.test(el.id));
@@ -15864,7 +15991,11 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
 
             function applySynced() {
                 if (typing()) { setTimeout(applySynced, 800); return; }
-                const keys = [...pendingSync];
+                // keys whose own code listens for 'plotter-sync' (or that only matter on the next visit) never reload
+                // the page: button counts change on nearly every tap, and two open devices used to reload each other
+                // in a loop, dropping printer moves each time
+                const NO_RELOAD = /^(plotter_usage_.*|plotter_docs|plotter_doc_last|plotter_doc_mode|plotter_tilt_.*|plotter_glide_.*|plotter_gsim_.*|plotter_ui_section|plotter_fps_sensitivity)$/;
+                const keys = [...pendingSync].filter(k => !NO_RELOAD.test(k));
                 pendingSync = new Set();
                 if (!keys.length) return;
                 const inPlace = ['plotter_cached_webdata', 'plotter_form_state', 'plotter_blocks', 'plotter_keep_printer_connected'];

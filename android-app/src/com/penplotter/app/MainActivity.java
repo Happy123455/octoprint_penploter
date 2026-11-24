@@ -78,6 +78,11 @@ public class MainActivity extends Activity implements SensorEventListener {
     private long lastTiltPush = 0;
     private boolean loadFailed = false;
     private final float[] quat = new float[4];
+    private static final int CAMERA_REQUEST = 42;
+    private GlideTracker glide;
+    private volatile boolean glideWanted = false;
+    private long lastGlidePush = 0;
+    private float glideX = 0, glideY = 0, glideQ = 0;
     private final ExecutorService net = Executors.newSingleThreadExecutor();
     private volatile String current;  // the server address the page was loaded from
     private int misses = 0;           // health checks in a row that failed
@@ -320,6 +325,54 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     }
 
+    // ---------------------------------------------------------------- glide (camera optical mouse)
+    private void updateGlide() {
+        boolean want = glideWanted && resumed;
+        if (want && (glide == null || !glide.isRunning())) {
+            if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{android.Manifest.permission.CAMERA}, CAMERA_REQUEST);
+                return;
+            }
+            if (glide == null) glide = new GlideTracker(this, (dx, dy, q) -> {
+                // add up the shifts between page updates (the page gets at most ~40 per second)
+                synchronized (this) { glideX += dx; glideY += dy; glideQ = q; }
+                long now = SystemClock.uptimeMillis();
+                if (now - lastGlidePush < 24) return;
+                lastGlidePush = now;
+                float x, y, qq;
+                synchronized (this) { x = glideX; y = glideY; qq = glideQ; glideX = 0; glideY = 0; }
+                final String js = String.format(Locale.US, "window.__plotterGlide&&window.__plotterGlide(%.3f,%.3f,%.2f)", x, y, qq);
+                main.post(() -> web.evaluateJavascript(js, null));
+            });
+            glide.setDisplayRotation(displayRotationDegrees());
+            try { glide.start(); } catch (Exception e) {
+                Toast.makeText(this, "Camera unavailable: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        } else if (!want && glide != null && glide.isRunning()) {
+            glide.stop();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private int displayRotationDegrees() {
+        int r = getWindowManager().getDefaultDisplay().getRotation();
+        return r == android.view.Surface.ROTATION_90 ? 90 : r == android.view.Surface.ROTATION_180 ? 180 : r == android.view.Surface.ROTATION_270 ? 270 : 0;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(req, perms, results);
+        if (req != CAMERA_REQUEST) return;
+        if (results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) updateGlide();
+        else Toast.makeText(this, "Glide aiming needs the camera", Toast.LENGTH_LONG).show();
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        if (glide != null) glide.setDisplayRotation(displayRotationDegrees());
+    }
+
     @Override
     public void onSensorChanged(SensorEvent e) {
         long now = SystemClock.uptimeMillis();
@@ -347,6 +400,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         @JavascriptInterface public boolean hasTilt() { return rotation != null; }
         @JavascriptInterface public void startTilt() { tiltWanted = true; main.post(MainActivity.this::updateSensor); }
         @JavascriptInterface public void stopTilt() { tiltWanted = false; main.post(MainActivity.this::updateSensor); }
+        @JavascriptInterface public void startGlide() { glideWanted = true; main.post(MainActivity.this::updateGlide); }
+        @JavascriptInterface public void stopGlide() { glideWanted = false; main.post(MainActivity.this::updateGlide); }
         @JavascriptInterface public void vibrate(int ms) { main.post(() -> buzz(ms)); }
         @JavascriptInterface public void retry() { main.post(() -> open(serverUrl())); }
         @JavascriptInterface public void settings() { main.post(MainActivity.this::askServerUrl); }
@@ -375,7 +430,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
-        if (tiltWanted && (k == KeyEvent.KEYCODE_VOLUME_DOWN || k == KeyEvent.KEYCODE_VOLUME_UP)) {
+        if ((tiltWanted || glideWanted) && (k == KeyEvent.KEYCODE_VOLUME_DOWN || k == KeyEvent.KEYCODE_VOLUME_UP)) {
             if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
                 web.evaluateJavascript("window.__plotterVolumeKey&&window.__plotterVolumeKey('"
                         + (k == KeyEvent.KEYCODE_VOLUME_DOWN ? "down" : "up") + "')", null);
@@ -426,6 +481,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         super.onPause();
         resumed = false;
         main.removeCallbacks(watchdog);
+        if (glide != null && glide.isRunning()) glide.stop();
         if (tiltRunning) { sensors.unregisterListener(this); tiltRunning = false; }
         web.onPause();
     }
@@ -438,6 +494,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         resumed = true;
         main.removeCallbacks(watchdog);
         main.postDelayed(watchdog, 3000);
+        updateGlide();
     }
 
     @Override
