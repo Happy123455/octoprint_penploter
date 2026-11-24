@@ -38,8 +38,14 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONObject;
 
 /**
  * Pen Plotter for the phone: the workbench page (served by sync_server.py on the computer) in a full-screen
@@ -51,6 +57,10 @@ import java.util.Locale;
  *
  * Over USB:  adb reverse tcp:8790 tcp:8790  makes the computer's server http://localhost:8790 on the phone.
  * Over Wi-Fi: press Back on the start page > Server address, and enter http://<computer IP>:8790.
+ *
+ * The USB link can drop without notice (cable wiggle, adb restart). The app learns the computer's Wi-Fi
+ * address from the server (/__sync/info), checks the server every few seconds, and switches between USB and
+ * Wi-Fi by itself when the one in use stops answering and the other one works.
  */
 public class MainActivity extends Activity implements SensorEventListener {
     private static final String DEFAULT_URL = "http://localhost:8790/";
@@ -68,6 +78,17 @@ public class MainActivity extends Activity implements SensorEventListener {
     private long lastTiltPush = 0;
     private boolean loadFailed = false;
     private final float[] quat = new float[4];
+    private final ExecutorService net = Executors.newSingleThreadExecutor();
+    private volatile String current;  // the server address the page was loaded from
+    private int misses = 0;           // health checks in a row that failed
+    private boolean resumed = false;
+    private final Runnable watchdog = new Runnable() {
+        @Override public void run() {
+            if (!resumed) return;
+            net.execute(MainActivity.this::checkServer);
+            main.postDelayed(this, 6000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle state) {
@@ -106,8 +127,8 @@ public class MainActivity extends Activity implements SensorEventListener {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
-                String base = Uri.parse(serverUrl()).getHost();
-                if (u.getHost() != null && u.getHost().equals(base)) return false;
+                String host = Uri.parse(current == null ? serverUrl() : current).getHost();
+                if (u.getHost() != null && u.getHost().equals(host)) return false;
                 // other sites (help links, GitHub) open in the browser
                 try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) { return false; }
                 return true;
@@ -122,7 +143,15 @@ public class MainActivity extends Activity implements SensorEventListener {
             public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
                 if (!req.isForMainFrame()) return;
                 loadFailed = true;
-                showOffline(String.valueOf(err.getDescription()));
+                final String failed = current, why = String.valueOf(err.getDescription());
+                net.execute(() -> {
+                    String alt = failed == null ? null : alternative(failed);
+                    if (alt != null && !base(alt).equals(base(failed)) && reachable(alt)) {
+                        switchTo(alt, isUsb(alt) ? "Opened over USB" : "USB not connected: opened over Wi-Fi");
+                    } else {
+                        main.post(() -> showOffline(why));
+                    }
+                });
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -144,8 +173,84 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
         });
 
-        if (state != null) web.restoreState(state);
-        else web.loadUrl(serverUrl());
+        if (state != null) { web.restoreState(state); current = web.getUrl() != null ? web.getUrl() : serverUrl(); }
+        else open(serverUrl());
+    }
+
+    private void open(String url) {
+        current = url;
+        misses = 0;
+        web.loadUrl(url);
+    }
+
+    private static String base(String url) {
+        Uri u = Uri.parse(url);
+        return u.getScheme() + "://" + u.getAuthority() + "/";
+    }
+
+    private static boolean isUsb(String url) {
+        return url.contains("://localhost") || url.contains("://127.0.0.1");
+    }
+
+    private static boolean reachable(String url) {
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(base(url) + "__sync/printer").openConnection();
+            c.setConnectTimeout(2500);
+            c.setReadTimeout(3000);
+            int code = c.getResponseCode();
+            c.disconnect();
+            return code == 200;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // The other way to the same computer: Wi-Fi when on USB, USB when on Wi-Fi
+    private String alternative(String url) {
+        return isUsb(url) ? prefs.getString("lan_url", null) : DEFAULT_URL;
+    }
+
+    // Background: learn the Wi-Fi address while connected; switch when the current way stops answering
+    private void checkServer() {
+        String cur = current;
+        if (cur == null || !cur.startsWith("http")) return;
+        if (reachable(cur)) {
+            misses = 0;
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(base(cur) + "__sync/info").openConnection();
+                c.setConnectTimeout(2500);
+                c.setReadTimeout(3000);
+                if (c.getResponseCode() == 200) {
+                    try (InputStream in = c.getInputStream()) {
+                        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+                        byte[] b = new byte[1024];
+                        int n;
+                        while ((n = in.read(b)) > 0) buf.write(b, 0, n);
+                        String lan = new JSONObject(buf.toString("UTF-8")).optString("lan", "");
+                        if (lan.startsWith("http") && !lan.contains("127.0.0.1")) prefs.edit().putString("lan_url", lan).apply();
+                    }
+                }
+                c.disconnect();
+            } catch (Exception ignored) { }
+            // back to USB when it returns (steadier than Wi-Fi), if USB is the chosen address
+            if (!isUsb(cur) && isUsb(serverUrl()) && reachable(DEFAULT_URL)) switchTo(DEFAULT_URL, "USB is back: switched to USB");
+            return;
+        }
+        if (++misses < 2) return;
+        misses = 0;
+        String alt = alternative(cur);
+        if (alt != null && !base(alt).equals(base(cur)) && reachable(alt)) {
+            switchTo(alt, isUsb(alt) ? "Wi-Fi lost: switched to USB" : "USB link dropped: switched to Wi-Fi");
+        } else if (!loadFailed) {
+            main.post(() -> Toast.makeText(this, "Can't reach the computer at " + base(cur), Toast.LENGTH_SHORT).show());
+        }
+    }
+
+    private void switchTo(String url, String why) {
+        main.post(() -> {
+            Toast.makeText(this, why, Toast.LENGTH_SHORT).show();
+            open(url);
+        });
     }
 
     private String serverUrl() {
@@ -192,11 +297,11 @@ public class MainActivity extends Activity implements SensorEventListener {
                     if (!u.matches("(?i)^https?://.*")) u = "http://" + u;
                     prefs.edit().putString("url", u).apply();
                     web.clearHistory();
-                    web.loadUrl(u);
+                    open(u);
                 })
                 .setNeutralButton("USB default", (d, w) -> {
                     prefs.edit().putString("url", DEFAULT_URL).apply();
-                    web.loadUrl(DEFAULT_URL);
+                    open(DEFAULT_URL);
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -243,7 +348,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         @JavascriptInterface public void startTilt() { tiltWanted = true; main.post(MainActivity.this::updateSensor); }
         @JavascriptInterface public void stopTilt() { tiltWanted = false; main.post(MainActivity.this::updateSensor); }
         @JavascriptInterface public void vibrate(int ms) { main.post(() -> buzz(ms)); }
-        @JavascriptInterface public void retry() { main.post(() -> web.loadUrl(serverUrl())); }
+        @JavascriptInterface public void retry() { main.post(() -> open(serverUrl())); }
         @JavascriptInterface public void settings() { main.post(MainActivity.this::askServerUrl); }
 
         // a download made by the page (G-code, PDF, JSON): saved to Downloads
@@ -286,7 +391,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         new AlertDialog.Builder(this)
                 .setTitle("Pen Plotter")
                 .setItems(new CharSequence[]{"Reload", "Server address…", "Exit"}, (d, which) -> {
-                    if (which == 0) web.loadUrl(serverUrl());
+                    if (which == 0) open(serverUrl());
                     else if (which == 1) askServerUrl();
                     else finish();
                 })
@@ -319,6 +424,8 @@ public class MainActivity extends Activity implements SensorEventListener {
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
+        main.removeCallbacks(watchdog);
         if (tiltRunning) { sensors.unregisterListener(this); tiltRunning = false; }
         web.onPause();
     }
@@ -328,6 +435,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         super.onResume();
         web.onResume();
         updateSensor();
+        resumed = true;
+        main.removeCallbacks(watchdog);
+        main.postDelayed(watchdog, 3000);
     }
 
     @Override

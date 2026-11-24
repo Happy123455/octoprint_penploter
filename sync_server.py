@@ -25,6 +25,7 @@ Endpoints used by the page (index.html enables syncing only when they exist):
     POST /__sync/state                 <- {"client": id, "data": {key: value or null}}
     GET  /__sync/wait?since=n&client=  -> waits up to 25 s for changes after version n
     GET  /__sync/printer               -> keep-connected status
+    GET  /__sync/info                  -> {"lan": "http://<this computer's IP>:<port>/"}
     *    /octoprint/<path>             -> forwarded to OctoPrint
 """
 import argparse
@@ -219,6 +220,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({'version': state['version'], 'data': state['data']})
         if url.path == '/__sync/printer':
             return self.send_json(printer)
+        if url.path == '/__sync/info':
+            # the phone app remembers this address to fall back to Wi-Fi when the USB link (adb reverse) drops
+            return self.send_json({'lan': f'http://{lan_ip()}:{self.server.server_address[1]}/'})
         if url.path == '/__sync/wait':
             q = parse_qs(url.query)
             since = int(q.get('since', ['0'])[0])
