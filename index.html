@@ -1580,6 +1580,14 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                                     <button id="btnHudAimUp" type="button" class="btn btn-sm btn-secondary px-2" title="Aim 0.2 mm higher">+</button>
                                     <button id="btnHudAimRaise" type="button" class="btn btn-sm btn-secondary px-2" title="Lift back to the height before lowering (W)">▲ Lift</button>
                                 </div>
+                                <div id="tiltControls" class="hidden w-full flex flex-wrap items-center gap-1.5" title="Hold the phone like a joystick: tilt it and the pen hovers around the point. Drag still moves the point, double-tap locks it.">
+                                    <button id="btnTiltToggle" type="button" class="btn btn-sm btn-secondary px-2">📱 Tilt aim: off</button>
+                                    <button id="btnTiltCenter" type="button" class="btn btn-sm btn-ghost px-2 hidden" title="Hold the phone the way you like and press: this becomes the level position">Re-center</button>
+                                    <span class="text-[11px] text-slate-400 font-medium ml-1">Reach</span>
+                                    <input type="range" id="fpsTiltRange" min="1" max="20" step="0.5" value="5" class="w-20 accent-indigo-500 cursor-pointer" />
+                                    <span id="fpsTiltRangeVal" class="font-mono text-[10px] text-indigo-300 font-bold w-12">±5 mm</span>
+                                    <span id="tiltLive" class="font-mono text-[10px] text-slate-500 ml-auto"></span>
+                                </div>
                                 <div id="hudMessage" class="w-full text-[10px] text-slate-400 truncate min-h-[14px]" aria-live="polite"></div>
                                 <div class="flex items-center gap-2">
                                     <button id="btnLockFpsPoint" type="button" class="btn btn-sm btn-go hidden" title="Lock the pen position as this calibration point">
@@ -1715,14 +1723,55 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
 
                 <!-- Tab: G-code console -->
                 <div id="contentGcode" class="hidden flex-1 flex flex-col min-h-0">
+                    <!-- G-code player: replays the generated G-code stroke by stroke at the printer's own speeds -->
+                    <div id="gsimPanel" class="flex-1 min-h-[300px] flex flex-col border-b border-slate-800/80">
+                        <div class="shrink-0 flex flex-wrap items-center gap-2 px-3 py-2 bg-slate-950/70 border-b border-slate-800/60">
+                            <span class="sub-title flex items-center gap-1.5"><svg class="i-sm"><use href="#i-zap"/></svg>Print simulation</span>
+                            <label class="check-row text-[11px]" title="Colour every stroke by when it is written: green first, through yellow, to red last"><input type="checkbox" id="gsimGrade" class="check" />Colour by time</label>
+                            <label class="check-row text-[11px]" title="Show pen-up travel moves already made"><input type="checkbox" id="gsimTravel" class="check" />Travel</label>
+                            <label class="check-row text-[11px]" title="Show the strokes still to come, faintly"><input type="checkbox" id="gsimGhost" class="check" checked />Still to write</label>
+                            <button id="gsimRegen" type="button" class="btn btn-sm btn-secondary ml-auto" title="Generate the G-code for the current page again and load it"><svg class="i-sm"><use href="#i-rotate-ccw"/></svg>Regenerate</button>
+                        </div>
+                        <div id="gsimStage" class="relative flex-1 min-h-0 bg-slate-900" style="touch-action:none;">
+                            <canvas id="gsimCanvas" class="absolute inset-0 w-full h-full"></canvas>
+                            <div id="gsimEmpty" class="absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm text-slate-400 text-center p-4">
+                                <span>No G-code yet.</span>
+                                <button id="gsimGenerate" type="button" class="btn btn-primary"><svg class="i-sm"><use href="#i-code"/></svg>Generate and simulate</button>
+                            </div>
+                            <div id="gsimLegend" class="hidden absolute left-3 bottom-3 rounded-md bg-slate-950/85 border border-slate-700 px-2 py-1.5 text-[10px] text-slate-300 pointer-events-none">
+                                <div class="h-2 w-36 rounded-sm" style="background:linear-gradient(90deg,hsl(120 80% 42%),hsl(60 90% 48%),hsl(0 85% 52%))"></div>
+                                <div class="flex justify-between mt-0.5"><span>first</span><span>last</span></div>
+                            </div>
+                            <div id="gsimReadout" class="absolute right-3 top-3 rounded-md bg-slate-950/85 border border-slate-700 px-2 py-1 text-[10px] font-mono text-slate-300 pointer-events-none text-right"></div>
+                        </div>
+                        <div class="shrink-0 px-3 py-2 space-y-1.5 bg-slate-950/70">
+                            <input type="range" id="gsimSlider" min="0" max="1000" step="1" value="1000" class="slider w-full" aria-label="Simulation position" />
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <button id="gsimStart" type="button" class="btn btn-sm btn-secondary px-2" title="Back to the start">⏮</button>
+                                <button id="gsimPrev" type="button" class="btn btn-sm btn-secondary px-2" title="Previous stroke">◀</button>
+                                <button id="gsimPlay" type="button" class="btn btn-sm btn-primary w-20" title="Play / pause (space)">▶ Play</button>
+                                <button id="gsimNext" type="button" class="btn btn-sm btn-secondary px-2" title="Next stroke">▶</button>
+                                <button id="gsimEnd" type="button" class="btn btn-sm btn-secondary px-2" title="Jump to the end">⏭</button>
+                                <select id="gsimSpeed" class="field field-sm w-auto" title="Playback speed">
+                                    <option value="1">1× real time</option>
+                                    <option value="2">2×</option>
+                                    <option value="5">5×</option>
+                                    <option value="10" selected>10×</option>
+                                    <option value="25">25×</option>
+                                    <option value="100">100×</option>
+                                </select>
+                                <span id="gsimTime" class="ml-auto font-mono text-[11px] text-slate-300"></span>
+                            </div>
+                        </div>
+                    </div>
                     <div class="shrink-0 flex justify-between items-center gap-2 px-3 py-2 border-b border-slate-800/80 bg-slate-950/70">
-                        <span class="text-xs text-slate-400 code-font">kobra_neo_plotter.gcode</span>
-                        <div class="flex gap-2">
+                        <button id="gsimCodeToggle" type="button" class="min-w-0 text-xs text-slate-400 code-font flex items-center gap-1" title="Show or hide the G-code text"><svg class="i-sm shrink-0"><use href="#i-chev-right"/></svg><span class="truncate">kobra_neo_plotter.gcode</span></button>
+                        <div class="flex gap-2 shrink-0">
                             <button id="copyGcodeBtn" class="btn btn-sm btn-secondary"><svg class="i-sm"><use href="#i-copy"/></svg>Copy code</button>
                             <button id="downloadGcodeBtn" class="btn btn-sm btn-primary"><svg class="i-sm"><use href="#i-download"/></svg>Download file</button>
                         </div>
                     </div>
-                    <pre class="flex-1 overflow-auto p-4 text-xs code-font text-emerald-400 bg-slate-950 select-text leading-relaxed" id="gcodeOutput">// No G-code generated yet. Click "Generate & Print" or "G-code only" in the left panel.</pre>
+                    <pre class="hidden h-[38%] shrink-0 overflow-auto p-4 text-xs code-font text-emerald-400 bg-slate-950 select-text leading-relaxed" id="gcodeOutput">// No G-code generated yet. Click "Generate & Print" or "G-code only" in the left panel.</pre>
                 </div>
 
                 <!-- Tab: Mounting & calibration guide -->
@@ -2165,6 +2214,20 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
         #docSheet img.doc-pic[data-align="left"] { display:block; margin:6px auto 6px 0; }
         #docSheet img.doc-pic[data-align="center"] { display:block; margin:6px auto; }
         #docSheet img.doc-pic[data-align="right"] { display:block; margin:6px 0 6px auto; }
+        /* text beside left / right pictures, as on the handwritten page */
+        #docSheet img.doc-pic[data-align="left"]:not([data-wrap="0"]) { float:left; margin:4px 12px 4px 0; }
+        #docSheet img.doc-pic[data-align="right"]:not([data-wrap="0"]) { float:right; margin:4px 0 4px 12px; }
+        #docSheet p:has(> img.doc-pic[data-align="left"]:not([data-wrap="0"]):only-child),
+        #docSheet p:has(> img.doc-pic[data-align="right"]:not([data-wrap="0"]):only-child) { min-height:0; }
+        #docSheet table, #docSheet hr, #docSheet .doc-f.display, #docSheet img.doc-pic[data-align="center"] { clear:both; }
+        #docSheet .live-cur { background:rgba(250,204,21,.16); box-shadow:-4px 0 0 rgba(250,204,21,.7); }
+        /* Live: editor and handwriting side by side (stacked on a phone) */
+        #docScroll.live { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px; overflow:hidden; padding-top:10px; padding-bottom:10px; }
+        #docScroll.live > #docEditWrap, #docScroll.live > #docPreviewWrap { overflow:auto; min-height:0; max-width:none; margin:0; overscroll-behavior:contain; }
+        #docScroll.live #docPreviewPages canvas { cursor:text; }
+        @media (max-width: 900px) {
+            #docScroll.live { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) minmax(0,1.1fr); gap:8px; padding-left:6px; padding-right:6px; }
+        }
         #docSheet img.doc-pic[data-align="inline"] { display:inline-block; vertical-align:baseline; margin:0 2px; }
         #docSheet .doc-f { display:inline-block; padding:0 3px; margin:0 1px; border-radius:4px; background:rgba(99,102,241,.08); border:1px dashed rgba(99,102,241,.45); cursor:pointer; color:#1e1b4b; line-height:1.2; vertical-align:middle; }
         #docSheet .doc-f.display { display:block; width:fit-content; margin:2px auto; padding:2px 8px; }
@@ -2181,6 +2244,7 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
             <select id="docPicker" class="field field-sm w-auto max-w-[9rem]" title="Open another document"></select>
             <div class="seg ml-auto">
                 <button id="docModeEdit" type="button" class="seg-btn seg-on"><svg class="i-sm"><use href="#i-pencil"/></svg>Edit</button>
+                <button id="docModeLive" type="button" class="seg-btn" title="Type on the left (top on a phone) and watch your handwriting update beside it. Tap a handwritten line to jump to it."><svg class="i-sm"><use href="#i-pencil"/></svg><svg class="i-sm"><use href="#i-eye"/></svg>Live</button>
                 <button id="docModePreview" type="button" class="seg-btn"><svg class="i-sm"><use href="#i-eye"/></svg>Preview</button>
             </div>
             <label class="btn btn-sm btn-secondary cursor-pointer" title="Open a Word (.docx), PDF, Markdown, text or HTML file"><svg class="i-sm"><use href="#i-upload"/></svg><span class="hidden sm:inline">Import</span><input id="docImportFile" type="file" accept=".docx,.pdf,.md,.markdown,.txt,.html,.htm" class="hidden" /></label>
@@ -2265,6 +2329,7 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                     <input type="range" id="docPicThreshold" min="30" max="230" step="2" class="slider flex-1" title="Line sensitivity" />
                     <label class="check-row text-[11px]"><input type="checkbox" id="docPicInvert" class="check" />Invert</label>
                 </div>
+                <label id="docPicWrapRow" class="check-row text-[11px]" title="Left / right pictures: write the following text in the space next to the picture"><input type="checkbox" id="docPicWrap" class="check" checked />Text beside the picture</label>
                 <button type="button" id="docPicRemove" class="btn btn-sm btn-danger w-full"><svg class="i-sm"><use href="#i-trash"/></svg>Remove picture</button>
             </div>
 
@@ -5345,6 +5410,28 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                 if (maxH && h > maxH) { w *= maxH / h; h = maxH; }
                 return { w, h };
             }
+
+            // Text beside pictures: a left- or right-aligned picture "floats" — it takes its ruled lines on one
+            // side and the following text is written in the space next to it (like text wrapping in Word).
+            // floats.left / floats.right = { edge, until }: rows whose baseline is above `until` are narrowed.
+            const floats = { left: null, right: null };
+            const FLOAT_GAP = 3, FLOAT_MIN_TEXT = 25;
+            function rowLeft(y) {
+                const f = floats.left;
+                return f && y < f.until - 0.01 ? f.edge : settings.leftMargin;
+            }
+            function rowRight(y) {
+                const f = floats.right;
+                return f && y < f.until - 0.01 ? f.edge : rightMarginX;
+            }
+            // tables, formulas and centred pictures need the full width: they start below any floating picture
+            function clearFloats() {
+                ['left', 'right'].forEach(k => {
+                    const f = floats[k];
+                    if (f && f.until > currentLineY) currentLineY = f.until;
+                    floats[k] = null;
+                });
+            }
             
             for (let block of blocks) {
                 window.currentRenderingLineIdx = block.lineIdx !== undefined ? block.lineIdx : (block.startLineIdx || 0);
@@ -5354,14 +5441,28 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                     const sp = settings.lineSpacing;
                     const { w, h } = imageSize(spec);
                     const rows = Math.max(1, Math.ceil((h + 1.6) / sp));
+                    const side = spec.align === 'left' || spec.align === 'right' ? spec.align : null;
+                    const canFloat = side && spec.wrap !== false && printableW - w - FLOAT_GAP >= FLOAT_MIN_TEXT;
+                    if (canFloat) {
+                        // wait for an earlier picture on the same side to end
+                        const prev = floats[side];
+                        if (prev && prev.until > currentLineY) currentLineY = prev.until;
+                    } else {
+                        clearFloats();
+                    }
                     const x = spec.align === 'center' ? settings.leftMargin + (printableW - w) / 2
                         : spec.align === 'right' ? rightMarginX - w : settings.leftMargin;
                     // centred in the rows it takes, starting just under the ruled line above
                     const top = currentLineY - sp + (rows * sp - h) / 2;
                     imageSlots[block.id] = { x, y: top, w, h };
-                    currentLineY += rows * sp;
+                    if (canFloat) {
+                        floats[side] = { edge: side === 'left' ? x + w + FLOAT_GAP : x - FLOAT_GAP, until: currentLineY + rows * sp };
+                    } else {
+                        currentLineY += rows * sp;
+                    }
                     continue;
                 }
+                if (block.type !== 'text' || block.text.includes('\\frac{') || block.text.includes('\\sqrt{') || block.text.includes('\\bar{')) clearFloats();
                 if (block.type === 'table') {
                     currentLineY = renderTableBlock(block, currentLineY, paths, settings, pseudoRandom, getCharWidth, getTokenWidth, activeFontMode, StrokeFont, DrawnFont, uploadedFont, skeletonizeStrokes, generateGlyphHatchFill, drawMathElements);
                 } else if (block.text.includes('\\frac{') || block.text.includes('\\sqrt{') || block.text.includes('\\bar{')) {
@@ -5510,13 +5611,22 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                     
                     const bulletMatch = lineText.match(/^\s*(?:[•*\-+]|\d+\.)\s+/);
                     let bulletIndent = 0;
-                    let currentX = settings.leftMargin;
-                    let wrapMarginX = settings.leftMargin;
+                    // row bounds follow floating pictures (text beside a left / right picture)
+                    let rowR = rowRight(currentLineY);
+                    let currentX = rowLeft(currentLineY);
+                    let wrapMarginX = currentX;
                     
                     if (bulletMatch) {
                         const bulletStr = bulletMatch[0];
                         bulletIndent = getTokenWidth(bulletStr, settings.charHeight);
-                        wrapMarginX = settings.leftMargin + bulletIndent;
+                        wrapMarginX = currentX + bulletIndent;
+                    }
+                    // next ruled line: new bounds for the row
+                    function nextRow() {
+                        currentLineY += settings.lineSpacing;
+                        rowR = rowRight(currentLineY);
+                        currentX = rowLeft(currentLineY) + bulletIndent;
+                        wrapMarginX = currentX;
                     }
                     
                     const parts = lineText.split(/(\[size=\d+(?:\.\d+)?\]|\[\/size\]|\[scale=\d+(?:\.\d+)?\]|\[\/scale\])/);
@@ -5530,7 +5640,7 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                         const words = rowWords;
                         rowWords = [];
                         if (!align || align === 'left' || !words.length) return;
-                        const free = rightMarginX - words[words.length - 1].x1;
+                        const free = rowR - words[words.length - 1].x1;
                         if (free <= 0.05) return;
                         const n = words.length;
                         words.forEach((wd, i) => {
@@ -5573,10 +5683,9 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                                 if (settings.wordSpacingJitter > 0) {
                                     spaceWidth += (pseudoRandom() - 0.5) * settings.wordSpacingJitter * token.length;
                                 }
-                                if (currentX + spaceWidth > rightMarginX) {
+                                if (currentX + spaceWidth > rowR) {
                                     finishRow(false);
-                                    currentX = wrapMarginX;
-                                    currentLineY += settings.lineSpacing;
+                                    nextRow();
                                 } else {
                                     currentX += spaceWidth;
                                 }
@@ -5590,18 +5699,17 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                                 if (!spec) continue;
                                 const sp = settings.lineSpacing;
                                 const { w, h } = imageSize(spec, sp * 6);
-                                if (currentX + w > rightMarginX && currentX > wrapMarginX) {
+                                if (currentX + w > rowR && currentX > wrapMarginX) {
                                     finishRow(false);
-                                    currentX = wrapMarginX;
-                                    currentLineY += sp;
+                                    nextRow();
                                 }
                                 const extra = Math.max(0, Math.ceil((h - sp + 1.2) / sp));
                                 if (extra > 0 && currentX > wrapMarginX) {
                                     finishRow(false);
-                                    currentX = wrapMarginX;
-                                    currentLineY += sp;
+                                    nextRow();
                                 }
                                 currentLineY += extra * sp;
+                                if (extra > 0) rowR = rowRight(currentLineY);
                                 const slot = { x: currentX, y: currentLineY - settings.letterYOffset - h, w, h };
                                 imageSlots[inl[1]] = slot;
                                 rowWords.push({ p0: paths.length, p1: paths.length, c0: renderedCharactersOnSheet.length, c1: renderedCharactersOnSheet.length, x0: currentX, x1: currentX + w, slot });
@@ -5619,10 +5727,9 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                                 wordWidth += getTokenWidth(wToken.text, settings.charHeight * wScale);
                             }
                             
-                            if (currentX + wordWidth > rightMarginX && currentX > wrapMarginX) {
+                            if (currentX + wordWidth > rowR && currentX > wrapMarginX) {
                                 finishRow(false);
-                                currentX = wrapMarginX;
-                                currentLineY += settings.lineSpacing;
+                                nextRow();
                             }
                             
                             wordCounter++;
@@ -5796,6 +5903,7 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                 }
             }
             
+            clearFloats();
             paths.imageSlots = imageSlots;
             window.lastLayoutImageSlots = imageSlots;
             return paths;
@@ -11861,6 +11969,8 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
             if (instruction) {
                 if (fpsIsAutomatingJump) {
                     instruction.innerHTML = `<span class="text-amber-400 font-bold animate-pulse">Running automated jump travel...</span>`;
+                } else if (fpsIsTouch && typeof tiltAim !== 'undefined' && tiltAim.on) {
+                    instruction.innerHTML = `Tilt the phone to hover the pen • drag to move the point • <span class="text-amber-300 font-bold">Double-tap</span>${window.PlotterNative ? ' or <span class="text-amber-300 font-bold">Vol −</span>' : ''} to lock`;
                 } else if (fpsIsTouch) {
                     instruction.innerHTML = `Drag to jog the pen • <span class="text-amber-300 font-bold">Double-tap</span> or <span class="text-emerald-300 font-bold">Lock point</span> to lock`;
                 } else {
@@ -11905,6 +12015,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
             document.querySelectorAll('.fps-desktop-only').forEach(el => el.classList.toggle('hidden', fpsIsTouch));
             const lockBtn = document.getElementById('btnLockFpsPoint');
             if (lockBtn) lockBtn.classList.toggle('hidden', !fpsIsTouch);
+            tiltAimShow();
             updateFpsHud();
             
             if (!fpsIsTouch) {
@@ -11925,6 +12036,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         function exitFpsCalibMode(completed = false) {
             isFpsCalibMode = false;
             fpsIsAutomatingJump = false;
+            tiltAimStop();
             
             const hud = document.getElementById('fpsCalibHud');
             if (hud) hud.classList.add('hidden');
@@ -11946,6 +12058,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
 
         function lockFpsPoint() {
             if (!isFpsCalibMode || fpsIsAutomatingJump) return;
+            hapticTick(40);
             
             const currentIdx = fpsActivePointIndex;
             captureCalibPoint(currentIdx);
@@ -12131,6 +12244,10 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
                 fpsTouch.y = e.clientY;
                 if (Math.hypot(e.clientX - fpsTouch.downX, e.clientY - fpsTouch.downY) > 8) fpsTouch.moved = true;
                 if (fpsIsAutomatingJump || (!dx && !dy)) return;
+                if (tiltAim.on) {   // with tilt aiming, a drag moves the point the pen hovers around
+                    tiltAim.ax = Math.max(-16.6, Math.min(220.0, tiltAim.ax + dx * fpsSensitivity));
+                    tiltAim.ay = Math.max(0.0, Math.min(220.0, tiltAim.ay - dy * fpsSensitivity));
+                }
                 jogVirtualX = Math.max(-16.6, Math.min(220.0, jogVirtualX + dx * fpsSensitivity));
                 jogVirtualY = Math.max(0.0, Math.min(220.0, jogVirtualY - dy * fpsSensitivity));   // finger up is +Y
                 updateVirtualUI();
@@ -12156,6 +12273,193 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         }
         const btnLockFpsEl = document.getElementById('btnLockFpsPoint');
         if (btnLockFpsEl) btnLockFpsEl.addEventListener('click', () => lockFpsPoint());
+
+        // --- Tilt aiming: the phone as a joystick ---
+        // While aiming at a calibration point, tilting the phone makes the pen hover around the point: level = the
+        // point itself, tilt right / away from you = the pen moves right / back, up to "Reach" mm at a 20° tilt.
+        // Dragging a finger still moves the point (coarse), the tilt adds the fine offset, and a double-tap locks
+        // wherever the pen is. Orientation comes from the phone app (its gyroscope-fused rotation sensor, see
+        // android-app/) or, in a browser, from deviceorientation (needs https or localhost on Android Chrome).
+        const tiltAim = { on: false, ref: null, ax: 0, ay: 0, ox: 0, oy: 0, sentX: null, sentY: null, recenter: false, source: null, last: 0 };
+        function hapticTick(ms) {
+            try {
+                if (window.PlotterNative && window.PlotterNative.vibrate) window.PlotterNative.vibrate(ms);
+                else if (navigator.vibrate) navigator.vibrate(ms);
+            } catch (e) {}
+        }
+        function tiltAvailable() {
+            return !!(window.PlotterNative && window.PlotterNative.startTilt) || 'DeviceOrientationEvent' in window;
+        }
+        let tiltReach = 5;
+        {
+            const saved = parseFloat(safeGetItem('plotter_tilt_reach'));
+            if (saved >= 1 && saved <= 20) tiltReach = saved;
+            const r = document.getElementById('fpsTiltRange');
+            if (r) {
+                r.value = tiltReach;
+                r.addEventListener('input', () => {
+                    tiltReach = parseFloat(r.value) || 5;
+                    safeSetItem('plotter_tilt_reach', String(tiltReach));
+                    document.getElementById('fpsTiltRangeVal').textContent = `±${tiltReach} mm`;
+                });
+            }
+            const v = document.getElementById('fpsTiltRangeVal');
+            if (v) v.textContent = `±${tiltReach} mm`;
+        }
+        function tiltAimShow() {
+            const box = document.getElementById('tiltControls');
+            if (box) box.classList.toggle('hidden', !(fpsIsTouch || (window.PlotterNative && window.PlotterNative.startTilt)) || !tiltAvailable());
+            if (safeGetItem('plotter_tilt_on') === '1' && (fpsIsTouch || window.PlotterNative)) tiltAimStart();
+            else tiltAimUi();
+        }
+        function tiltAimUi() {
+            const b = document.getElementById('btnTiltToggle');
+            if (b) {
+                b.textContent = tiltAim.on ? '📱 Tilt aim: on' : '📱 Tilt aim: off';
+                b.className = 'btn btn-sm px-2 ' + (tiltAim.on ? 'btn-go' : 'btn-secondary');
+            }
+            document.getElementById('btnTiltCenter')?.classList.toggle('hidden', !tiltAim.on);
+            const live = document.getElementById('tiltLive');
+            if (live && !tiltAim.on) live.textContent = '';
+        }
+        // device orientation (alpha, beta, gamma, degrees) -> quaternion, same convention as Android's rotation vector
+        function eulerToQuat(alpha, beta, gamma) {
+            const d = Math.PI / 360;
+            const cX = Math.cos(beta * d), cY = Math.cos(gamma * d), cZ = Math.cos(alpha * d);
+            const sX = Math.sin(beta * d), sY = Math.sin(gamma * d), sZ = Math.sin(alpha * d);
+            return [cX * cY * cZ - sX * sY * sZ, sX * cY * cZ - cX * sY * sZ, cX * sY * cZ + sX * cY * sZ, cX * cY * sZ + sX * sY * cZ];
+        }
+        function onDeviceOrientation(e) {
+            if (e.beta === null || e.gamma === null) return;
+            tiltSample(eulerToQuat(e.alpha || 0, e.beta, e.gamma), 'browser');
+        }
+        // called by the Android app with the rotation sensor's quaternion
+        window.__plotterTiltQ = (w, x, y, z) => tiltSample([w, x, y, z], 'app');
+        async function tiltAimStart() {
+            if (tiltAim.on) return;
+            Object.assign(tiltAim, { on: true, ref: null, ax: jogVirtualX, ay: jogVirtualY, ox: 0, oy: 0, sentX: null, sentY: null, recenter: false, source: null, last: performance.now() });
+            safeSetItem('plotter_tilt_on', '1');
+            tiltAimUi();
+            updateFpsHud();
+            if (window.PlotterNative && window.PlotterNative.startTilt) {
+                window.PlotterNative.startTilt();
+            } else {
+                // iPhones ask for permission first; elsewhere the answer may be "denied" yet readings still arrive,
+                // so listen anyway and let the no-readings check below explain a real failure
+                try {
+                    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                        await DeviceOrientationEvent.requestPermission();
+                    }
+                } catch (err) {}
+                if (!tiltAim.on) return;
+                window.addEventListener('deviceorientation', onDeviceOrientation);
+                // no readings after a moment: an http page on Android Chrome gets no sensor data
+                setTimeout(() => {
+                    if (tiltAim.on && !tiltAim.source) {
+                        showToast("No motion-sensor readings. Use the phone app, or open the page as http://localhost:8790 (adb reverse) or over https.", "warning");
+                    }
+                }, 1500);
+            }
+            hudMessage(`Tilt aiming on: hold the phone level and tilt to hover the pen (±${tiltReach} mm). Double-tap locks.`);
+        }
+        function tiltAimStop(keepPref) {
+            if (tiltAim.on) {
+                try { if (window.PlotterNative && window.PlotterNative.stopTilt) window.PlotterNative.stopTilt(); } catch (e) {}
+                window.removeEventListener('deviceorientation', onDeviceOrientation);
+            }
+            tiltAim.on = false;
+            if (keepPref === false) safeSetItem('plotter_tilt_on', '0');
+            tiltAimUi();
+            if (isFpsCalibMode) updateFpsHud();
+        }
+        function hudMessage(t) {
+            const m = document.getElementById('hudMessage');
+            if (m) m.textContent = t;
+        }
+        function tiltSample(q, source) {
+            if (!tiltAim.on || !isFpsCalibMode) return;
+            tiltAim.source = source;
+            const now = performance.now();
+            const dt = Math.min(0.2, Math.max(0.001, (now - tiltAim.last) / 1000));
+            tiltAim.last = now;
+            // after a point is locked the pen travels to the next one: hover around that one, from the current hold
+            if (fpsIsAutomatingJump) { tiltAim.recenter = true; return; }
+            if (tiltAim.recenter || !tiltAim.ref) {
+                tiltAim.recenter = false;
+                tiltAim.ref = q;
+                tiltAim.ax = jogVirtualX; tiltAim.ay = jogVirtualY;
+                tiltAim.ox = 0; tiltAim.oy = 0;
+                return;
+            }
+            // tilt only, from where "down" points in the phone's own axes (turning the phone flat is ignored)
+            const grav = ([w, x, y, z]) => [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)];
+            const roll = g => Math.atan2(g[0], Math.hypot(g[1], g[2])), pitch = g => Math.atan2(g[1], g[2]);
+            const g0 = grav(tiltAim.ref), g1 = grav(q);
+            const D = 180 / Math.PI;
+            let dp = pitch(g1) - pitch(g0);
+            if (dp > Math.PI) dp -= 2 * Math.PI; else if (dp < -Math.PI) dp += 2 * Math.PI;
+            // right edge down = +X, top edge away (down) = +Y, in the phone's axes; then turned to the screen's
+            let tx = -(roll(g1) - roll(g0)) * D, ty = -dp * D;
+            const ang = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * Math.PI / 180;
+            if (ang) { const c = Math.cos(ang), s2 = Math.sin(ang); [tx, ty] = [tx * c - ty * s2, tx * s2 + ty * c]; }
+            // dead zone, then up to `reach` mm at 20°, a little beyond at steeper angles
+            const DZ = 0.7, FULL = 20;
+            const shape = v => { const a = Math.abs(v); return a <= DZ ? 0 : Math.sign(v) * Math.min(1.5, (a - DZ) / (FULL - DZ)); };
+            const gx = shape(tx) * tiltReach, gy = shape(ty) * tiltReach;
+            // smooth out hand tremor (time constant ~90 ms)
+            const al = 1 - Math.exp(-dt / 0.09);
+            tiltAim.ox += (gx - tiltAim.ox) * al;
+            tiltAim.oy += (gy - tiltAim.oy) * al;
+            const nx = Math.max(-16.6, Math.min(220.0, tiltAim.ax + tiltAim.ox));
+            const ny = Math.max(0.0, Math.min(220.0, tiltAim.ay + tiltAim.oy));
+            const qx = Math.round(nx * 50) / 50, qy = Math.round(ny * 50) / 50;   // 0.02 mm steps
+            const live = document.getElementById('tiltLive');
+            if (live) live.textContent = `${tx >= 0 ? '+' : ''}${tx.toFixed(0)}° ${ty >= 0 ? '+' : ''}${ty.toFixed(0)}° → ${tiltAim.ox >= 0 ? '+' : ''}${tiltAim.ox.toFixed(2)}, ${tiltAim.oy >= 0 ? '+' : ''}${tiltAim.oy.toFixed(2)} mm`;
+            if (qx === tiltAim.sentX && qy === tiltAim.sentY) return;
+            tiltAim.sentX = qx; tiltAim.sentY = qy;
+            jogVirtualX = qx; jogVirtualY = qy;
+            updateVirtualUI();
+            updateFpsHud();
+            requestCursorRender();
+            scheduleFpsThrottledJog(jogVirtualX, jogVirtualY);
+        }
+        document.getElementById('btnTiltToggle')?.addEventListener('click', () => { if (tiltAim.on) tiltAimStop(false); else tiltAimStart(); });
+        document.getElementById('btnTiltCenter')?.addEventListener('click', () => {
+            // the pen stays where it is; the current hold becomes level
+            tiltAim.ref = null;
+            hapticTick(15);
+            hudMessage('Re-centred: this hold is now level.');
+        });
+        // phone app: Volume down locks the point, Volume up re-centres the tilt (returns true when it was used)
+        window.__plotterVolumeKey = (key) => {
+            if (!isFpsCalibMode) return false;
+            if (key === 'down') { lockFpsPoint(); return true; }
+            if (key === 'up' && tiltAim.on) { tiltAim.ref = null; hapticTick(15); hudMessage('Re-centred: this hold is now level.'); return true; }
+            return false;
+        };
+        // phone app: a WebView can't save blob: / data: downloads itself, so hand the file to the app
+        if (window.PlotterNative && window.PlotterNative.saveFile) {
+            const nativeClick = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function () {
+                const href = this.href || '';
+                if (this.hasAttribute('download') && /^(blob|data):/.test(href)) {
+                    const name = this.getAttribute('download') || 'download';
+                    fetch(href).then(r => r.blob()).then(b => new Promise((res, rej) => {
+                        const fr = new FileReader();
+                        fr.onload = () => res(fr.result);
+                        fr.onerror = rej;
+                        fr.readAsDataURL(b);
+                    })).then(dataUrl => {
+                        const comma = dataUrl.indexOf(',');
+                        const mime = dataUrl.slice(5, dataUrl.indexOf(';')) || 'application/octet-stream';
+                        window.PlotterNative.saveFile(name, mime, dataUrl.slice(comma + 1));
+                    }).catch(err => showToast("Couldn't save " + name + ": " + err.message, "error"));
+                    return;
+                }
+                return nativeClick.call(this);
+            };
+        }
+
 
         // --- PROFILE MANAGEMENT SYSTEM ---
         const profileSelect = document.getElementById('profileSelect');
@@ -15436,7 +15740,7 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
         // Most settings live only in their controls, and blocks weren't saved at all, so neither survived a reload
         // or reached another device. All controls with an id (minus one-off fields like the import box) are saved
         // as 'plotter_form_state', blocks as 'plotter_blocks'; both are restored on load and synced live.
-        const FORM_SKIP = /^(graph(Title|XLabel|YLabel|Data|XScale|YScale|XStart|YStart|Curve|Marker|Hatch|BarWidth|LabelSize|Legend|ShowScale|TouchUp|ImportFile)|textInput|octoprintUrl|octoprintApiKey|geminiApiKey|profileSelect|newProfileName|inputNewChar|txtCustomPrompt|activeTableSelect|textBlockInput|img[A-Z]\w*|jogVirtual\w*|fpsSensitivityRange|keepPrinterConnected|pages(Import|Export)\w*|mathCompact)$/;
+        const FORM_SKIP = /^(graph(Title|XLabel|YLabel|Data|XScale|YScale|XStart|YStart|Curve|Marker|Hatch|BarWidth|LabelSize|Legend|ShowScale|TouchUp|ImportFile)|textInput|octoprintUrl|octoprintApiKey|geminiApiKey|profileSelect|newProfileName|inputNewChar|txtCustomPrompt|activeTableSelect|textBlockInput|img[A-Z]\w*|jogVirtual\w*|fpsSensitivityRange|fpsTiltRange|keepPrinterConnected|pages(Import|Export)\w*|mathCompact)$/;
         function syncableControls() {
             return [...document.querySelectorAll('input[id], select[id], textarea[id]')]
                 .filter(el => el.type !== 'file' && el.type !== 'button' && !FORM_SKIP.test(el.id));
@@ -15721,7 +16025,7 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
         function refreshSpecs() {
             const specs = {};
             Object.values(docs).forEach(d => Object.entries(d.images || {}).forEach(([id, im]) => {
-                specs[id] = { w: im.w, h: im.h, align: im.align };
+                specs[id] = { w: im.w, h: im.h, align: im.align, wrap: im.wrap !== false };
             }));
             window.docImageSpecs = specs;
         }
@@ -15834,7 +16138,7 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
         function picHtml(id) {
             const im = cur.images[id];
             if (!im) return '';
-            return `<img class="doc-pic" data-id="${id}" data-align="${im.align}" src="${im.src}" style="width:${Math.min(100, im.w / printableW() * 100).toFixed(2)}%" alt="">`;
+            return `<img class="doc-pic" data-id="${id}" data-align="${im.align}"${im.wrap === false ? ' data-wrap="0"' : ''} src="${im.src}" style="width:${Math.min(100, im.w / printableW() * 100).toFixed(2)}%" alt="">`;
         }
 
         // ---------- formulas ----------
@@ -15906,9 +16210,16 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
             const a = (el.style && el.style.textAlign) || el.getAttribute('align') || '';
             return /center/.test(a) ? 'center' : /right|end/.test(a) ? 'right' : /justify/.test(a) ? 'justify' : '';
         }
+        // docLineEls[i] = the sheet element that text line i came from (Live mode: tap a handwritten line to edit it)
+        let docLineEls = [];
         function docToText(root) {
             const out = [];
+            const els = [];
+            let srcEl = null;
+            const outPush = out.push.bind(out);
+            out.push = (...a) => { a.forEach(() => els.push(srcEl)); return outPush(...a); };
             const para = (el, kind) => {
+                srcEl = el;
                 const al = alignOf(el);
                 const lines = inlineLines(el);
                 if (!lines.length) { out.push(''); return; }
@@ -15926,6 +16237,7 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
                     if (li.nodeType !== 1) return;
                     if (li.tagName === 'UL' || li.tagName === 'OL') { list(li, depth + 1); return; }
                     n++;
+                    srcEl = li;
                     const marker = el.tagName === 'OL' ? `${n}. ` : '• ';
                     const pad = '  '.repeat(depth);
                     const clone = li.cloneNode(true);
@@ -15939,6 +16251,7 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
             const table = (el) => {
                 const rows = Array.from(el.querySelectorAll('tr'));
                 rows.forEach((tr, i) => {
+                    srcEl = tr;
                     const cells = Array.from(tr.children).filter(c => /^T[DH]$/.test(c.tagName));
                     const txt = cells.map(c => inlineLines(c).map(l => l.t.replace(/^\[img=\w+\]$/, '')).join(' ').replace(/\|/g, '/').trim() || ' ');
                     out.push('| ' + txt.join(' | ') + ' |');
@@ -15948,6 +16261,7 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
             const block = (el) => {
                 if (el.nodeType === 3) { if (el.nodeValue.trim()) out.push(el.nodeValue.replace(/\s+/g, ' ').trim()); return; }
                 if (el.nodeType !== 1) return;
+                srcEl = el;
                 const tag = el.tagName;
                 if (tag === 'HR') { out.push(el.classList.contains('doc-break') ? '[pagebreak]' : ''); return; }
                 if (tag === 'TABLE') { table(el); return; }
@@ -15968,7 +16282,8 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
                 para(el, 'p');
             };
             root.childNodes.forEach(block);
-            while (out.length && !out[out.length - 1].trim()) out.pop();
+            while (out.length && !out[out.length - 1].trim()) { out.pop(); els.pop(); }
+            if (root === sheet) docLineEls = els;
             return out.join('\n');
         }
 
@@ -16205,7 +16520,7 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
             sheet.innerHTML = d.html || '';
             sheet.querySelectorAll('img.doc-pic').forEach(img => {
                 const im = d.images[img.dataset.id];
-                if (im) { img.src = im.src; img.dataset.align = im.align; } else img.remove();
+                if (im) { img.src = im.src; img.dataset.align = im.align; if (im.wrap === false) img.dataset.wrap = '0'; else delete img.dataset.wrap; } else img.remove();
             });
             renderChips();
             layoutSheet();
@@ -16222,6 +16537,7 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
                 const im = cur.images[id] || (img.src.startsWith('data:') ? { src: img.src, w: 60, h: 40, threshold: 128, style: 'contours', invert: false } : null);
                 if (!im) return;
                 im.align = img.dataset.align || 'center';
+                im.wrap = img.dataset.wrap !== '0';
                 images[id] = im;
             });
             cur.images = images;
@@ -16233,12 +16549,13 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
             persist();
             refreshSpecs();
             $('docStatus').textContent = 'Saved on this device' + (groupOfDoc(cur.id) && dirty ? ' · not yet on the pages' : '');
+            if (!inLayout) window.dispatchEvent(new Event('plotter-doc-saved'));
         }
         function queueSave() {
             dirty = true;
             $('docStatus').textContent = 'Editing…';
             clearTimeout(saveTimer);
-            saveTimer = setTimeout(saveNow, 600);
+            saveTimer = setTimeout(saveNow, liveMode ? 250 : 600);
         }
         sheet.addEventListener('input', queueSave);
 
@@ -16479,6 +16796,8 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
             $('docPicStyle').value = im.style || 'contours';
             $('docPicThreshold').value = im.threshold || 128;
             $('docPicInvert').checked = !!im.invert;
+            $('docPicWrap').checked = im.wrap !== false;
+            $('docPicWrapRow').classList.toggle('hidden', !(im.align === 'left' || im.align === 'right'));
             placePop($('docPicPop'), img.getBoundingClientRect());
         }
         function picChanged() {
@@ -16511,6 +16830,13 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
         $('docPicStyle').addEventListener('change', e => { const im = picTarget && cur.images[picTarget.dataset.id]; if (im) { im.style = e.target.value; queueSave(); } });
         $('docPicThreshold').addEventListener('change', e => { const im = picTarget && cur.images[picTarget.dataset.id]; if (im) { im.threshold = parseInt(e.target.value, 10); queueSave(); } });
         $('docPicInvert').addEventListener('change', e => { const im = picTarget && cur.images[picTarget.dataset.id]; if (im) { im.invert = e.target.checked; queueSave(); } });
+        $('docPicWrap').addEventListener('change', e => {
+            const im = picTarget && cur.images[picTarget.dataset.id];
+            if (!im) return;
+            im.wrap = e.target.checked;
+            if (im.wrap) delete picTarget.dataset.wrap; else picTarget.dataset.wrap = '0';
+            queueSave();
+        });
         $('docPicRemove').addEventListener('click', () => { if (picTarget) picTarget.remove(); picTarget = null; closePops(); queueSave(); });
         $('docInsPicture').addEventListener('change', async e => {
             const files = Array.from(e.target.files || []);
@@ -16594,21 +16920,32 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
         // ---------- preview: every page in handwriting, laid out exactly as it will be printed ----------
         let previewRun = 0;
         let lastPages = null;
+        let inLayout = false;
         async function layoutPages() {
-            saveNow();
+            inLayout = true;
+            try { saveNow(); } finally { inLayout = false; }
             const text = cur.text || '';
             const { ranges } = await paginateRanges(text, 0, null, n => { $('docPreviewInfo').textContent = `Laying out… page ${n}`; }, { maxLines: cur.lines });
             const s = getSettings();
             const pages = (ranges.length ? ranges : [[0, text.length]]).map(([a, z]) => {
                 const paths = computeHandwritingLayout(Object.assign({}, s, { text: text.slice(a, z) }));
-                return { paths: paths.filter(p => p && p.length > 1), slots: paths.imageSlots || {} };
+                // where each text line sits on this page (Live mode: highlight the line being edited, tap to edit)
+                const line0 = (text.slice(0, a).match(/\n/g) || []).length;
+                const rows = {};
+                renderedCharactersOnSheet.forEach(ch => {
+                    const ln = line0 + (ch.lineIdx || 0);
+                    const r = rows[ln] || (rows[ln] = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity });
+                    r.x0 = Math.min(r.x0, ch.minX); r.x1 = Math.max(r.x1, ch.maxX);
+                    r.y0 = Math.min(r.y0, ch.minY); r.y1 = Math.max(r.y1, ch.maxY);
+                });
+                return { paths: paths.filter(p => p && p.length > 1), slots: paths.imageSlots || {}, rows, line0 };
             });
             const vectors = {};
             await Promise.all(Object.entries(cur.images).map(async ([id, im]) => {
                 try { vectors[id] = await getVector(im); } catch (e) {}
             }));
             window.handwritingLayoutDirty = true;   // the workbench preview lays its own page out again
-            triggerPreviewUpdate();
+            if (!liveMode) triggerPreviewUpdate();
             return { pages, vectors, settings: s };
         }
         function pagePictureStrokes(page, vectors) {
@@ -16648,24 +16985,85 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
                 ctx.stroke();
             });
         }
+        // the text line the caret is on (Live mode)
+        function caretLine() {
+            if (!lastRange || !sheet.contains(lastRange.startContainer)) return -1;
+            let n = lastRange.startContainer;
+            if (n.nodeType === 3) n = n.parentNode;
+            while (n && n !== sheet) {
+                const i = docLineEls.indexOf(n);
+                if (i >= 0) return i;
+                n = n.parentNode;
+            }
+            return -1;
+        }
+        const PREVIEW_K = 4;   // px per mm
+        function paintPage(c, pg, res) {
+            const k = PREVIEW_K;
+            const ctx = c.getContext('2d');
+            drawPaper(ctx, k, res.settings, $('docPreviewLines').checked);
+            if (liveMode) {
+                const r = pg.rows[caretLine()];
+                if (r && isFinite(r.x0)) {
+                    ctx.fillStyle = 'rgba(250,204,21,.28)';
+                    ctx.fillRect((r.x0 - 2) * k, (r.y0 - 1.2) * k, (r.x1 - r.x0 + 4) * k, (r.y1 - r.y0 + 2.4) * k);
+                    ctx.fillStyle = 'rgba(234,179,8,.9)';
+                    ctx.fillRect((r.x0 - 3.2) * k, (r.y0 - 1.2) * k, 0.7 * k, (r.y1 - r.y0 + 2.4) * k);
+                }
+            }
+            drawStrokes(ctx, k, pagePictureStrokes(pg, res.vectors), '#1e293b', 0.3 * k);
+            drawStrokes(ctx, k, pg.paths, '#1d4ed8', 0.38 * k);
+        }
+        function repaintPages() {
+            if (!lastPages) return;
+            $('docPreviewPages').querySelectorAll('canvas').forEach((c, i) => { if (lastPages.pages[i]) paintPage(c, lastPages.pages[i], lastPages); });
+        }
+        // tap on a handwritten line: put the caret at the start of the paragraph it came from
+        function jumpToLine(pg, xMm, yMm) {
+            let best = null, bestD = Infinity;
+            Object.entries(pg.rows).forEach(([ln, r]) => {
+                const dy = yMm < r.y0 ? r.y0 - yMm : yMm > r.y1 ? yMm - r.y1 : 0;
+                const dx = xMm < r.x0 ? r.x0 - xMm : xMm > r.x1 ? xMm - r.x1 : 0;
+                const d = dy * 3 + dx * 0.2;
+                if (d < bestD) { bestD = d; best = +ln; }
+            });
+            const el = best !== null ? docLineEls[best] : null;
+            if (!el || !el.isConnected) return;
+            // caret at the end of the paragraph's text (the usual place to keep writing)
+            const rng = document.createRange();
+            rng.selectNodeContents(el);
+            rng.collapse(false);
+            const sel = window.getSelection();
+            sheet.focus({ preventScroll: true });
+            sel.removeAllRanges();
+            sel.addRange(rng);
+            lastRange = rng.cloneRange();
+            el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            el.classList.add('live-cur');
+            setTimeout(() => el.classList.remove('live-cur'), 900);
+            repaintPages();
+        }
         async function renderDocPreview() {
             const run = ++previewRun;
             const box = $('docPreviewPages');
-            $('docPreviewInfo').textContent = 'Laying out pages…';
+            if (!liveMode) $('docPreviewInfo').textContent = 'Laying out pages…';
             const res = await layoutPages();
             if (run !== previewRun) return;
             lastPages = res;
+            const pane = $('docPreviewWrap');
+            const keep = pane.scrollTop, keepOuter = scroller.scrollTop;
             box.innerHTML = '';
-            const k = 4;   // px per mm
-            const lines = $('docPreviewLines').checked;
+            const k = PREVIEW_K;
             res.pages.forEach((pg, i) => {
                 const wrap = document.createElement('div');
                 const c = document.createElement('canvas');
                 c.width = 210 * k; c.height = 297 * k;
-                const ctx = c.getContext('2d');
-                drawPaper(ctx, k, res.settings, lines);
-                drawStrokes(ctx, k, pagePictureStrokes(pg, res.vectors), '#1e293b', 0.3 * k);
-                drawStrokes(ctx, k, pg.paths, '#1d4ed8', 0.38 * k);
+                paintPage(c, pg, res);
+                c.addEventListener('click', e => {
+                    if (!liveMode) return;
+                    const b = c.getBoundingClientRect();
+                    jumpToLine(pg, (e.clientX - b.left) / b.width * 210, (e.clientY - b.top) / b.height * 297);
+                });
                 const lbl = document.createElement('div');
                 lbl.className = 'text-center text-[10px] text-slate-500 mt-1.5';
                 lbl.textContent = `Page ${i + 1} of ${res.pages.length}`;
@@ -16673,22 +17071,47 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
                 wrap.appendChild(lbl);
                 box.appendChild(wrap);
             });
+            pane.scrollTop = keep;
+            scroller.scrollTop = keepOuter;
             const n = res.pages.length;
-            $('docPreviewInfo').textContent = `${n} page${n === 1 ? '' : 's'} · at most ${cur.lines} lines each · exactly what the pen will write`;
+            $('docPreviewInfo').textContent = liveMode
+                ? `Live · ${n} page${n === 1 ? '' : 's'} · tap a handwritten line to edit it`
+                : `${n} page${n === 1 ? '' : 's'} · at most ${cur.lines} lines each · exactly what the pen will write`;
             $('docPageCount').textContent = `${n} page${n === 1 ? '' : 's'}`;
         }
         $('docPreviewLines').addEventListener('change', () => { if (lastPages) renderDocPreview(); });
 
-        function setMode(preview) {
+        // mode: false = edit, true = preview, 'live' = edit with the handwriting beside it
+        function setMode(mode) {
             closePops();
-            $('docModeEdit').classList.toggle('seg-on', !preview);
+            const preview = mode === true, live = mode === 'live';
+            liveMode = live;
+            safeSetItem('plotter_doc_mode', live ? 'live' : 'edit');
+            $('docModeEdit').classList.toggle('seg-on', !preview && !live);
+            $('docModeLive').classList.toggle('seg-on', live);
             $('docModePreview').classList.toggle('seg-on', preview);
             $('docEditWrap').classList.toggle('hidden', preview);
-            $('docPreviewWrap').classList.toggle('hidden', !preview);
+            $('docPreviewWrap').classList.toggle('hidden', !preview && !live);
             $('docToolbar').classList.toggle('hidden', preview);
-            if (preview) renderDocPreview().catch(err => { console.error(err); $('docPreviewInfo').textContent = 'Preview failed: ' + err.message; });
+            scroller.classList.toggle('live', live);
+            layoutSheet();
+            if (preview || live) renderDocPreview().catch(err => { console.error(err); $('docPreviewInfo').textContent = 'Preview failed: ' + err.message; });
         }
+        let liveMode = false, liveTimer = null;
+        // Live: lay the pages out again shortly after each change (the layout is the real one the pen will write)
+        window.addEventListener('plotter-doc-saved', () => {
+            if (!liveMode) return;
+            clearTimeout(liveTimer);
+            liveTimer = setTimeout(() => renderDocPreview().catch(err => console.error(err)), 120);
+        });
+        let caretLineShown = -2;
+        document.addEventListener('selectionchange', () => {
+            if (!liveMode) return;
+            const ln = caretLine();
+            if (ln !== caretLineShown) { caretLineShown = ln; repaintPages(); }
+        });
         $('docModeEdit').addEventListener('click', () => setMode(false));
+        $('docModeLive').addEventListener('click', () => setMode('live'));
         $('docModePreview').addEventListener('click', () => setMode(true));
 
         // ---------- PDF ----------
@@ -16835,7 +17258,7 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
             document.body.style.overflow = 'hidden';
             cur = null;
             openDoc(d);
-            setMode(false);
+            setMode(safeGetItem('plotter_doc_mode') === 'live' ? 'live' : false);
             loadKatex().then(() => { if (window.katex) renderChips(); });
             setTimeout(() => { layoutSheet(); sheet.focus({ preventScroll: true }); }, 0);
         }
@@ -17311,6 +17734,396 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
         setInterval(() => { if (!$('photoPickBar').classList.contains('hidden')) updateUI(); }, 500);
         window.addEventListener('plotter-sync', e => { if (e.detail && e.detail.keys.includes('plotter_photo_calib')) { updateUI(); } });
         setTimeout(updateUI, 0);
+    })();
+    </script>
+    <script>
+    // ================= G-CODE PLAYER =================
+    // Replays the generated G-code on a drawing of the bed: the slider runs from the first move to the last, with
+    // each move taking the time the printer needs for it (its feedrate, with acceleration and deceleration), so
+    // the pen moves "realistically", stroke by stroke. "Colour by time" paints each stroke from green (written
+    // first) through yellow to red (written last).
+    (function () {
+        const $ = id => document.getElementById(id);
+        const canvas = $('gsimCanvas'), stage = $('gsimStage'), out = $('gcodeOutput');
+        if (!canvas || !stage || !out) return;
+        const ctx = canvas.getContext('2d');
+        const ACCEL = 1000;   // mm/s², a typical Marlin default for X/Y
+        let sim = null;       // { segs, total, strokes: [segment index where each pen-down stroke starts], bounds }
+        let t = 0;            // current simulated time (s)
+        let playing = false, lastFrame = 0;
+        let lastSrc = null;
+
+        const pref = (k, d) => { try { const v = safeGetItem('plotter_gsim_' + k); return v === null || v === undefined ? d : v === '1'; } catch (e) { return d; } };
+        const setPref = (k, v) => { try { safeSetItem('plotter_gsim_' + k, v ? '1' : '0'); } catch (e) {} };
+        $('gsimGrade').checked = pref('grade', true);
+        $('gsimTravel').checked = pref('travel', false);
+        $('gsimGhost').checked = pref('ghost', true);
+
+        // time to travel `d` mm at feed `v` mm/s, starting and stopping at rest
+        function moveTime(d, v) {
+            if (d <= 0 || v <= 0) return 0;
+            const dAcc = v * v / ACCEL;          // distance to speed up and slow down
+            return d >= dAcc ? d / v + v / ACCEL : 2 * Math.sqrt(d / ACCEL);
+        }
+
+        function parse(src) {
+            const segs = [];
+            let x = 0, y = 0, z = 5, f = 3000, abs = true;
+            let zDownTh = null;
+            try {
+                const zh = getEffectiveZHeights(getSettings());
+                zDownTh = (zh.effectiveZDown + zh.effectiveZUp) / 2;
+            } catch (e) {}
+            const lines = src.split('\n');
+            const zs = [];
+            const raw = [];
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i].replace(/;.*$/, '').trim().toUpperCase();
+                if (!line) continue;
+                const cmd = line.match(/^[GM]\d+/);
+                if (!cmd) continue;
+                const c = cmd[0];
+                if (c === 'G90') { abs = true; continue; }
+                if (c === 'G91') { abs = false; continue; }
+                const val = k => { const m = line.match(new RegExp(k + '(-?\\d*\\.?\\d+)')); return m ? parseFloat(m[1]) : null; };
+                if (c === 'G28') {
+                    const hasAxis = /[XYZ]/.test(line.slice(3));
+                    const nx = !hasAxis || /X/.test(line.slice(3)) ? 0 : x, ny = !hasAxis || /Y/.test(line.slice(3)) ? 0 : y;
+                    raw.push({ x0: x, y0: y, z0: z, x1: nx, y1: ny, z1: (!hasAxis || /Z/.test(line.slice(3))) ? 0 : z, f: 3000, line: i, home: true });
+                    x = nx; y = ny; if (!hasAxis || /Z/.test(line.slice(3))) z = 0;
+                    continue;
+                }
+                if (c !== 'G0' && c !== 'G1') continue;
+                const X = val('X'), Y = val('Y'), Z = val('Z'), F = val('F');
+                if (F !== null && F > 0) f = F;
+                const nx = X === null ? x : abs ? X : x + X;
+                const ny = Y === null ? y : abs ? Y : y + Y;
+                const nz = Z === null ? z : abs ? Z : z + Z;
+                raw.push({ x0: x, y0: y, z0: z, x1: nx, y1: ny, z1: nz, f, line: i, draw: c === 'G1' });
+                if (Z !== null) zs.push(nz);
+                x = nx; y = ny; z = nz;
+            }
+            if (zDownTh === null && zs.length) {
+                const lo = Math.min(...zs), hi = Math.max(...zs);
+                zDownTh = (lo + hi) / 2;
+            }
+            if (zDownTh === null) zDownTh = 1;
+            let time = 0;
+            const strokes = [];
+            let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+            let prevDown = false;
+            raw.forEach(r => {
+                const dxy = Math.hypot(r.x1 - r.x0, r.y1 - r.y0);
+                const d = Math.hypot(dxy, r.z1 - r.z0);
+                const dur = moveTime(d, r.f / 60) || 0;
+                const down = !!r.draw && r.z0 <= zDownTh && r.z1 <= zDownTh && dxy > 0;   // G0 is travel, never ink
+                const seg = { x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1, z: r.z1, t0: time, t1: time + dur, down, line: r.line };
+                if (down && !prevDown) strokes.push(segs.length);
+                prevDown = down || (prevDown && dxy === 0 && r.z1 <= zDownTh);
+                if (down) {
+                    bx0 = Math.min(bx0, r.x0, r.x1); bx1 = Math.max(bx1, r.x0, r.x1);
+                    by0 = Math.min(by0, r.y0, r.y1); by1 = Math.max(by1, r.y0, r.y1);
+                }
+                segs.push(seg);
+                time += dur;
+            });
+            if (!isFinite(bx0)) { bx0 = 0; by0 = 0; bx1 = 220; by1 = 220; }
+            // drawing time: first pen-down to last pen-down (colour grading uses this, not homing / parking)
+            const downs = segs.filter(s => s.down);
+            const g0 = downs.length ? downs[0].t0 : 0, g1 = downs.length ? downs[downs.length - 1].t1 : time;
+            return { segs, total: time, strokes, bounds: { x0: bx0, y0: by0, x1: bx1, y1: by1 }, g0, g1: Math.max(g1, g0 + 1e-6) };
+        }
+
+        function fmt(sec) {
+            sec = Math.max(0, sec);
+            const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = Math.floor(sec % 60);
+            return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
+        }
+
+        // ---------- view ----------
+        let view = null;   // { k, ox, oy } px per mm and origin, bed Y up
+        let zoom = 1, panX = 0, panY = 0;
+        function fitView() {
+            const dpr = window.devicePixelRatio || 1;
+            const W = canvas.width / dpr, H = canvas.height / dpr;
+            const b = sim ? sim.bounds : { x0: 0, y0: 0, x1: 220, y1: 220 };
+            const m = 8;
+            const bw = Math.max(20, b.x1 - b.x0 + m * 2), bh = Math.max(20, b.y1 - b.y0 + m * 2);
+            const k = Math.min(W / bw, H / bh) * zoom;
+            const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+            view = { k, ox: W / 2 - cx * k + panX, oy: H / 2 + cy * k + panY };
+        }
+        const px = x => view.ox + x * view.k;
+        const py = y => view.oy - y * view.k;
+
+        function resize() {
+            const r = stage.getBoundingClientRect();
+            if (!r.width || !r.height) return;
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = Math.round(r.width * dpr);
+            canvas.height = Math.round(r.height * dpr);
+            draw();
+        }
+        new ResizeObserver(resize).observe(stage);
+
+        const BUCKETS = 48;
+        function gradeColor(frac, a = 1) {
+            return `hsla(${(120 * (1 - frac)).toFixed(1)}, 85%, ${(44 + 6 * Math.sin(frac * Math.PI)).toFixed(1)}%, ${a})`;
+        }
+
+        // position of the pen at time t (and index of the segment it is on)
+        function locate(time) {
+            const segs = sim.segs;
+            let lo = 0, hi = segs.length - 1;
+            while (lo < hi) {
+                const mid = (lo + hi) >> 1;
+                if (segs[mid].t1 < time) lo = mid + 1; else hi = mid;
+            }
+            const s = segs[lo];
+            const u = s.t1 > s.t0 ? Math.max(0, Math.min(1, (time - s.t0) / (s.t1 - s.t0))) : 1;
+            return { i: lo, u, x: s.x0 + (s.x1 - s.x0) * u, y: s.y0 + (s.y1 - s.y0) * u, seg: s };
+        }
+
+        function draw() {
+            const dpr = window.devicePixelRatio || 1;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            const W = canvas.width / dpr, H = canvas.height / dpr;
+            ctx.clearRect(0, 0, W, H);
+            $('gsimEmpty').classList.toggle('hidden', !!(sim && sim.segs.length));
+            if (!sim || !sim.segs.length) { $('gsimLegend').classList.add('hidden'); $('gsimReadout').textContent = ''; $('gsimTime').textContent = ''; return; }
+            fitView();
+            // bed and paper
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(px(0), py(220), 220 * view.k, 220 * view.k);
+            ctx.strokeStyle = 'rgba(148,163,184,.12)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            for (let g = 0; g <= 220; g += 10) { ctx.moveTo(px(g), py(0)); ctx.lineTo(px(g), py(220)); ctx.moveTo(px(0), py(g)); ctx.lineTo(px(220), py(g)); }
+            ctx.stroke();
+            const b = sim.bounds;
+            ctx.fillStyle = '#fffef9';
+            ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 14;
+            ctx.fillRect(px(b.x0 - 6), py(b.y1 + 6), (b.x1 - b.x0 + 12) * view.k, (b.y1 - b.y0 + 12) * view.k);
+            ctx.shadowBlur = 0;
+
+            const segs = sim.segs;
+            const here = locate(t);
+            const grade = $('gsimGrade').checked;
+            const lw = Math.max(1, 0.4 * view.k);
+            ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+
+            // still to write
+            if ($('gsimGhost').checked) {
+                ctx.strokeStyle = 'rgba(100,116,139,.28)';
+                ctx.lineWidth = lw;
+                ctx.beginPath();
+                for (let i = here.i; i < segs.length; i++) {
+                    const s = segs[i];
+                    if (!s.down) continue;
+                    ctx.moveTo(px(s.x0), py(s.y0)); ctx.lineTo(px(s.x1), py(s.y1));
+                }
+                ctx.stroke();
+            }
+            // travel already made
+            if ($('gsimTravel').checked) {
+                ctx.strokeStyle = 'rgba(244,63,94,.45)';
+                ctx.lineWidth = 1;
+                ctx.setLineDash([4, 4]);
+                ctx.beginPath();
+                for (let i = 0; i <= here.i; i++) {
+                    const s = segs[i];
+                    if (s.down || (s.x0 === s.x1 && s.y0 === s.y1)) continue;
+                    const e = i === here.i ? here : s;
+                    ctx.moveTo(px(s.x0), py(s.y0)); ctx.lineTo(px(i === here.i ? e.x : s.x1), py(i === here.i ? e.y : s.y1));
+                }
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+            // written so far: one path per colour bucket
+            ctx.lineWidth = lw;
+            const span = sim.g1 - sim.g0;
+            const paths = grade ? Array.from({ length: BUCKETS }, () => new Path2D()) : [new Path2D()];
+            for (let i = 0; i <= here.i; i++) {
+                const s = segs[i];
+                if (!s.down) continue;
+                const p = grade ? paths[Math.min(BUCKETS - 1, Math.max(0, Math.floor((s.t0 - sim.g0) / span * BUCKETS)))] : paths[0];
+                p.moveTo(px(s.x0), py(s.y0));
+                if (i === here.i) p.lineTo(px(here.x), py(here.y)); else p.lineTo(px(s.x1), py(s.y1));
+            }
+            paths.forEach((p, k) => {
+                ctx.strokeStyle = grade ? gradeColor((k + 0.5) / BUCKETS) : '#1d4ed8';
+                ctx.stroke(p);
+            });
+
+            // the pen: solid when it touches the paper, a ring with a shadow when lifted
+            const down = here.seg.down;
+            const r = Math.max(5, 1.2 * view.k);
+            ctx.beginPath();
+            ctx.arc(px(here.x), py(here.y), r, 0, Math.PI * 2);
+            if (down) {
+                ctx.fillStyle = 'rgba(16,185,129,.95)'; ctx.fill();
+            } else {
+                ctx.fillStyle = 'rgba(15,23,42,.25)';
+                ctx.beginPath(); ctx.arc(px(here.x) + 4, py(here.y) + 5, r, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(px(here.x), py(here.y), r, 0, Math.PI * 2);
+                ctx.strokeStyle = 'rgba(244,63,94,.95)'; ctx.lineWidth = 2; ctx.stroke();
+            }
+            ctx.strokeStyle = 'rgba(15,23,42,.7)'; ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(px(here.x) - r * 1.8, py(here.y)); ctx.lineTo(px(here.x) - r * 1.2, py(here.y));
+            ctx.moveTo(px(here.x) + r * 1.2, py(here.y)); ctx.lineTo(px(here.x) + r * 1.8, py(here.y));
+            ctx.moveTo(px(here.x), py(here.y) - r * 1.8); ctx.lineTo(px(here.x), py(here.y) - r * 1.2);
+            ctx.moveTo(px(here.x), py(here.y) + r * 1.2); ctx.lineTo(px(here.x), py(here.y) + r * 1.8);
+            ctx.stroke();
+
+            // read-outs
+            let strokeNo = 0;
+            { let lo = 0, hi = sim.strokes.length; while (lo < hi) { const m = (lo + hi) >> 1; if (sim.strokes[m] <= here.i) lo = m + 1; else hi = m; } strokeNo = lo; }
+            $('gsimLegend').classList.toggle('hidden', !grade);
+            $('gsimReadout').innerHTML = `X ${here.x.toFixed(2)} &nbsp;Y ${here.y.toFixed(2)} &nbsp;Z ${here.seg.z.toFixed(2)}<br>` +
+                `<span class="${down ? 'text-emerald-300' : 'text-rose-300'}">${down ? 'pen down' : 'pen up'}</span> · line ${here.seg.line + 1}`;
+            $('gsimTime').textContent = `stroke ${strokeNo} / ${sim.strokes.length} · ${fmt(t)} / ${fmt(sim.total)}`;
+        }
+
+        // ---------- loading ----------
+        function load(force) {
+            const src = (typeof generatedGCode === 'string' && generatedGCode) ? generatedGCode : '';
+            if (!force && src === lastSrc) return;
+            lastSrc = src;
+            pause();
+            sim = src ? parse(src) : null;
+            zoom = 1; panX = 0; panY = 0;
+            t = sim ? sim.total : 0;
+            syncSlider();
+            draw();
+        }
+        new MutationObserver(() => { if (!$('contentGcode').classList.contains('hidden')) load(); else lastSrc = null; }).observe(out, { childList: true, characterData: true, subtree: true });
+        new MutationObserver(() => { if (!$('contentGcode').classList.contains('hidden')) { load(); resize(); } }).observe($('contentGcode'), { attributes: true, attributeFilter: ['class'] });
+
+        function syncSlider() {
+            $('gsimSlider').value = sim && sim.total ? Math.round(t / sim.total * 1000) : 0;
+        }
+        $('gsimSlider').addEventListener('input', e => {
+            if (!sim) return;
+            pause();
+            t = sim.total * (parseInt(e.target.value, 10) / 1000);
+            draw();
+        });
+
+        // ---------- playback ----------
+        function frame(now) {
+            if (!playing) return;
+            const dt = Math.min(0.1, (now - lastFrame) / 1000);
+            lastFrame = now;
+            t += dt * parseFloat($('gsimSpeed').value || '10');
+            if (t >= sim.total) { t = sim.total; pause(); }
+            syncSlider();
+            draw();
+            if (playing) requestAnimationFrame(frame);
+        }
+        function play() {
+            if (!sim || !sim.segs.length) return;
+            if (t >= sim.total - 1e-6) t = 0;
+            playing = true;
+            lastFrame = performance.now();
+            $('gsimPlay').textContent = '❚❚ Pause';
+            requestAnimationFrame(frame);
+        }
+        function pause() {
+            playing = false;
+            $('gsimPlay').textContent = '▶ Play';
+        }
+        $('gsimPlay').addEventListener('click', () => playing ? pause() : play());
+        // stroke by stroke: jump to the moment a stroke is finished
+        function strokeEnds() {
+            if (sim._ends) return sim._ends;
+            sim._ends = sim.strokes.map(i => { let e = i; while (e + 1 < sim.segs.length && sim.segs[e + 1].down) e++; return sim.segs[e].t1; });
+            return sim._ends;
+        }
+        function jumpStroke(dir) {
+            if (!sim || !sim.strokes.length) return;
+            pause();
+            const ends = strokeEnds();
+            let target;
+            if (dir > 0) { target = ends.find(e => e > t + 1e-6); if (target === undefined) target = sim.total; }
+            else { const prev = ends.filter(e => e < t - 1e-6); target = prev.length ? prev[prev.length - 1] : 0; }
+            t = Math.max(0, Math.min(sim.total, target));
+            syncSlider();
+            draw();
+        }
+        $('gsimNext').addEventListener('click', () => jumpStroke(1));
+        $('gsimPrev').addEventListener('click', () => jumpStroke(-1));
+        $('gsimStart').addEventListener('click', () => { pause(); t = 0; syncSlider(); draw(); });
+        $('gsimEnd').addEventListener('click', () => { if (!sim) return; pause(); t = sim.total; syncSlider(); draw(); });
+        ['gsimGrade', 'gsimTravel', 'gsimGhost'].forEach(id => $(id).addEventListener('change', e => { setPref(id.slice(4).toLowerCase(), e.target.checked); draw(); }));
+        document.addEventListener('keydown', e => {
+            if ($('contentGcode').classList.contains('hidden') || e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+            if (e.key === ' ') { e.preventDefault(); playing ? pause() : play(); }
+            else if (e.key === 'ArrowRight') { e.preventDefault(); jumpStroke(1); }
+            else if (e.key === 'ArrowLeft') { e.preventDefault(); jumpStroke(-1); }
+        });
+
+        // ---------- zoom and pan: wheel / pinch to zoom, drag to pan, double-tap to fit ----------
+        const pts = new Map();
+        let pinch = null, lastTap = 0;
+        stage.addEventListener('wheel', e => {
+            if (!sim) return;
+            e.preventDefault();
+            zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * 0.0015));
+        }, { passive: false });
+        function zoomAt(sx, sy, f) {
+            const nz = Math.max(0.5, Math.min(40, zoom * f));
+            f = nz / zoom;
+            const dpr = window.devicePixelRatio || 1;
+            const W = canvas.width / dpr, H = canvas.height / dpr;
+            // keep the point under the finger / cursor still
+            panX = (panX - (sx - W / 2)) * f + (sx - W / 2);
+            panY = (panY - (sy - H / 2)) * f + (sy - H / 2);
+            zoom = nz;
+            draw();
+        }
+        stage.addEventListener('pointerdown', e => {
+            if (e.target.closest('button')) return;
+            stage.setPointerCapture(e.pointerId);
+            pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+            if (pts.size === 2) {
+                const [a, b] = [...pts.values()];
+                pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+            }
+            const now = performance.now();
+            if (pts.size === 1 && now - lastTap < 300) { zoom = 1; panX = 0; panY = 0; draw(); lastTap = 0; }
+            else lastTap = now;
+        });
+        stage.addEventListener('pointermove', e => {
+            const p = pts.get(e.pointerId);
+            if (!p) return;
+            const nx = e.offsetX, ny = e.offsetY;
+            if (pts.size === 1) {
+                panX += nx - p.x; panY += ny - p.y;
+                p.x = nx; p.y = ny;
+                draw();
+            } else if (pinch) {
+                p.x = nx; p.y = ny;
+                const [a, b] = [...pts.values()];
+                const d = Math.hypot(a.x - b.x, a.y - b.y);
+                if (pinch.d > 0) zoomAt(pinch.cx, pinch.cy, d / pinch.d);
+                pinch.d = d;
+            }
+        });
+        const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
+        stage.addEventListener('pointerup', up);
+        stage.addEventListener('pointercancel', up);
+
+        function regenerate() {
+            if (typeof generatePlotterGCode === 'function' && generatePlotterGCode(true)) load(true);
+        }
+        $('gsimGenerate').addEventListener('click', regenerate);
+        $('gsimRegen').addEventListener('click', regenerate);
+        $('gsimCodeToggle').addEventListener('click', () => {
+            const hidden = out.classList.toggle('hidden');
+            $('gsimCodeToggle').querySelector('svg').style.transform = hidden ? '' : 'rotate(90deg)';
+        });
+        window.gcodeSimLoad = load;
     })();
     </script>
 </body>

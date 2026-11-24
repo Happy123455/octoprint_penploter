@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- a pen nib writing a wavy line -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M62,30 L74,42 L52,64 L40,66 L42,54 Z" />
+    <path android:fillColor="#4F46E5" android:pathData="M46,56 L50,60 L44,62 Z" />
+    <path android:strokeColor="#34D399" android:strokeWidth="3" android:strokeLineCap="round"
+        android:pathData="M30,76 C36,70 40,82 46,76 C52,70 56,82 62,76 C68,70 72,82 78,76" />
+</vector>

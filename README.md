@@ -142,6 +142,26 @@ graph TD
 
 ---
 
+## 📱 Phone App (Android, tested on Galaxy S23 Ultra)
+
+`android-app/` is a small Android app (no Gradle needed) that opens the workbench full-screen and adds what a browser tab can't:
+
+* **Tilt aiming**: while you aim at a calibration point, tilt the phone and the pen hovers around the point (up to the *Reach* distance at a 20° tilt). Drag to move the point, double-tap or press **Volume −** to lock it, **Volume +** re-centres. It uses the phone's gyroscope-fused rotation sensor and ignores turning the phone flat.
+* Haptic ticks, the screen kept on, file pickers, and downloads (G-code, PDF) saved to `Downloads/PenPlotter`.
+
+```bash
+android-app/run.sh            # build, install over USB, adb reverse tcp:8790, start sync_server.py, open the app
+android-app/build.sh          # just build android-app/build/PenPlotter.apk
+```
+
+Over Wi-Fi instead of USB: press Back on the start page → *Server address* → `http://<computer IP>:8790`.
+
+Also new in the workbench:
+* **Document editor → Live**: type on one side and watch your handwriting redraw beside it; tap a handwritten line to put the caret there. Left/right pictures now have text written beside them (*Text beside the picture*).
+* **G-code → Print simulation**: a slider from the first move to the last, replayed at the printer's own speeds (with acceleration), play at 1–100×, step stroke by stroke, and *Colour by time* (green = written first, red = last).
+
+---
+
 ## 📦 Installation & Setup
 
 ### Manual Installation
