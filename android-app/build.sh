@@ -8,10 +8,12 @@ PLATFORM="$(ls -d "$SDK"/platforms/android-3[4-9]* 2>/dev/null | sort -V | head 
 JAR="$PLATFORM/android.jar"
 [ -f "$JAR" ] || { echo "No Android platform (34+) found in $SDK/platforms"; exit 1; }
 
-rm -rf build && mkdir -p build/gen build/classes build/dex
+rm -rf build && mkdir -p build/gen build/classes build/dex build/assets/www
+# the workbench page goes inside the app, so the phone needs no computer (LocalServer serves it)
+cp ../index.html ../finlay_handwriting.json build/assets/www/
 "$BT/aapt2" compile --dir res -o build/res.zip
-"$BT/aapt2" link -o build/unsigned.apk -I "$JAR" --manifest AndroidManifest.xml build/res.zip \
-    --java build/gen --min-sdk-version 26 --target-sdk-version 34 --version-code 1 --version-name 1.0 --auto-add-overlay
+"$BT/aapt2" link -o build/unsigned.apk -I "$JAR" --manifest AndroidManifest.xml build/res.zip -A build/assets \
+    --java build/gen --min-sdk-version 26 --target-sdk-version 34 --version-code 2 --version-name 2.0 --auto-add-overlay
 javac -nowarn --release 11 -encoding UTF-8 -classpath "$JAR" -d build/classes \
     $(find src build/gen -name '*.java')
 "$BT/d8" --release --lib "$JAR" --min-api 26 --output build/dex $(find build/classes -name '*.class')

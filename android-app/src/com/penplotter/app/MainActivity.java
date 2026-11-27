@@ -48,8 +48,13 @@ import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
 /**
- * Pen Plotter for the phone: the workbench page (served by sync_server.py on the computer) in a full-screen
- * WebView, plus what a browser tab can't do well:
+ * Pen Plotter for the phone: the workbench page in a full-screen WebView, plus what a browser tab can't do well.
+ *
+ * Phone only (the default): the app runs its own copy of sync_server.py (LocalServer, http://127.0.0.1:8791) while
+ * it is open and stops it when the app is closed. It serves the bundled page, saves your work on the phone, and
+ * talks to OctoPrint directly, so no computer has to be on.
+ *
+ * The page can still come from the computer instead (Back > Server address):
  *  - tilt aiming: the gyroscope-fused rotation sensor is streamed to the page (window.__plotterTiltQ) while the
  *    calibration HUD asks for it, so tilting the phone hovers the pen around the calibration point;
  *  - Volume down locks the calibration point, Volume up re-centres the tilt;
@@ -63,7 +68,9 @@ import org.json.JSONObject;
  * Wi-Fi by itself when the one in use stops answering and the other one works.
  */
 public class MainActivity extends Activity implements SensorEventListener {
-    private static final String DEFAULT_URL = "http://localhost:8790/";
+    private static final String DEFAULT_URL = "http://localhost:8790/";   // the computer, over USB
+    private static final String BUILT_IN = LocalServer.URL;               // this phone, no computer needed
+    private LocalServer server;
     private static final int FILE_REQUEST = 41;
 
     private WebView web;
@@ -99,6 +106,12 @@ public class MainActivity extends Activity implements SensorEventListener {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("plotter", MODE_PRIVATE);
+        // once: switch to the phone's own server (a computer address saved before stays reachable in Server address)
+        if (!prefs.getBoolean("built_in_default", false)) {
+            prefs.edit().remove("url").putBoolean("built_in_default", true).apply();
+        }
+        server = new LocalServer(this);
+        server.start();
         sensors = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         // game rotation vector: gyroscope + accelerometer, no compass, so it doesn't jump near the printer's motors
         rotation = sensors.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
@@ -149,6 +162,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 if (!req.isForMainFrame()) return;
                 loadFailed = true;
                 final String failed = current, why = String.valueOf(err.getDescription());
+                if (isBuiltIn(failed)) { showOffline(why); return; }
                 net.execute(() -> {
                     String alt = failed == null ? null : alternative(failed);
                     if (alt != null && !base(alt).equals(base(failed)) && reachable(alt)) {
@@ -193,8 +207,12 @@ public class MainActivity extends Activity implements SensorEventListener {
         return u.getScheme() + "://" + u.getAuthority() + "/";
     }
 
+    private static boolean isBuiltIn(String url) {
+        return url != null && url.startsWith("http://127.0.0.1:" + LocalServer.PORT);
+    }
+
     private static boolean isUsb(String url) {
-        return url.contains("://localhost") || url.contains("://127.0.0.1");
+        return !isBuiltIn(url) && (url.contains("://localhost") || url.contains("://127.0.0.1"));
     }
 
     private static boolean reachable(String url) {
@@ -218,7 +236,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     // Background: learn the Wi-Fi address while connected; switch when the current way stops answering
     private void checkServer() {
         String cur = current;
-        if (cur == null || !cur.startsWith("http")) return;
+        if (cur == null || !cur.startsWith("http") || isBuiltIn(cur)) return;   // the phone's own server is always here
         if (reachable(cur)) {
             misses = 0;
             try {
@@ -259,19 +277,21 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     private String serverUrl() {
-        return prefs.getString("url", DEFAULT_URL);
+        return prefs.getString("url", BUILT_IN);
     }
 
     // The page couldn't be reached: say why, and offer to retry or change the address
     private void showOffline(String why) {
-        boolean usb = serverUrl().contains("localhost") || serverUrl().contains("127.0.0.1");
+        boolean usb = isUsb(serverUrl());
         String html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
                 + "<style>body{background:#020617;color:#cbd5e1;font:15px system-ui;padding:28px 20px;line-height:1.5}"
                 + "h2{color:#fff;font-size:20px}code{background:#1e293b;padding:2px 6px;border-radius:4px;color:#a5b4fc}"
                 + "button{font:inherit;color:#fff;background:#4f46e5;border:0;border-radius:10px;padding:12px 18px;margin:8px 8px 0 0}"
                 + "button.s{background:#334155}</style></head><body>"
                 + "<h2>Can't reach the workbench</h2><p>" + escape(serverUrl()) + "<br><small>" + escape(why) + "</small></p>"
-                + (usb
+                + (isBuiltIn(serverUrl())
+                    ? "<p>The app's own server didn't start. Close the app fully (swipe it away) and open it again.</p>"
+                    : usb
                     ? "<p>Over USB: on the computer run<br><code>python3 sync_server.py</code><br>and<br><code>adb reverse tcp:8790 tcp:8790</code><br>(or just <code>android-app/run.sh</code>).</p>"
                     : "<p>Check that <code>python3 sync_server.py</code> is running on the computer and the phone is on the same Wi-Fi.</p>")
                 + "<button onclick='PlotterNative.retry()'>Retry</button>"
@@ -294,19 +314,20 @@ public class MainActivity extends Activity implements SensorEventListener {
         box.addView(input, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         new AlertDialog.Builder(this)
                 .setTitle("Server address")
-                .setMessage("USB (adb reverse): http://localhost:8790\nWi-Fi: http://<computer IP>:8790")
+                .setMessage("Phone only (no computer): " + BUILT_IN + "\nComputer over USB: http://localhost:8790\nComputer over Wi-Fi: http://<computer IP>:8790")
                 .setView(box)
                 .setPositiveButton("Open", (d, w) -> {
                     String u = input.getText().toString().trim();
-                    if (u.isEmpty()) u = DEFAULT_URL;
+                    if (u.isEmpty()) u = BUILT_IN;
                     if (!u.matches("(?i)^https?://.*")) u = "http://" + u;
                     prefs.edit().putString("url", u).apply();
                     web.clearHistory();
                     open(u);
                 })
-                .setNeutralButton("USB default", (d, w) -> {
-                    prefs.edit().putString("url", DEFAULT_URL).apply();
-                    open(DEFAULT_URL);
+                .setNeutralButton("Phone only", (d, w) -> {
+                    prefs.edit().putString("url", BUILT_IN).apply();
+                    web.clearHistory();
+                    open(BUILT_IN);
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -495,6 +516,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         main.removeCallbacks(watchdog);
         main.postDelayed(watchdog, 3000);
         updateGlide();
+    }
+
+    @Override
+    protected void onDestroy() {
+        // the app is closed: its server stops with it
+        if (server != null) server.stop();
+        super.onDestroy();
     }
 
     @Override
