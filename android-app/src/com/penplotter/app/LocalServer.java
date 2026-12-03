@@ -68,6 +68,24 @@ final class LocalServer {
         this.stateFile = new File(ctx.getFilesDir(), "state.json");
     }
 
+    // One server per app process, shared by every screen. Android can create a new screen before it destroys the
+    // old one (an app update, some system changes); with a server per screen the new one could not bind the port
+    // and the old one then stopped the only running server, leaving the page with nothing to talk to.
+    private static LocalServer shared;
+    private static int users;
+
+    static synchronized LocalServer acquire(Context ctx) {
+        if (shared == null) shared = new LocalServer(ctx);
+        users++;
+        shared.start();   // no-op when running; retries the bind if an earlier start failed
+        return shared;
+    }
+
+    static synchronized void release() {
+        if (users > 0) users--;
+        if (users == 0 && shared != null) shared.stop();
+    }
+
     // ---------------------------------------------------------------- lifecycle
     synchronized void start() {
         if (running) return;

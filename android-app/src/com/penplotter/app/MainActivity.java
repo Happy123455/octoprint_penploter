@@ -110,8 +110,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (!prefs.getBoolean("built_in_default", false)) {
             prefs.edit().remove("url").putBoolean("built_in_default", true).apply();
         }
-        server = new LocalServer(this);
-        server.start();
+        server = LocalServer.acquire(this);
         sensors = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         // game rotation vector: gyroscope + accelerometer, no compass, so it doesn't jump near the printer's motors
         rotation = sensors.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
@@ -520,8 +519,8 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     @Override
     protected void onDestroy() {
-        // the app is closed: its server stops with it
-        if (server != null) server.stop();
+        // the app is closed: its server stops with it (once no other screen of the app still uses it)
+        if (server != null) LocalServer.release();
         super.onDestroy();
     }
 
