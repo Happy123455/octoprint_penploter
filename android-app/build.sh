@@ -10,10 +10,10 @@ JAR="$PLATFORM/android.jar"
 
 rm -rf build && mkdir -p build/gen build/classes build/dex build/assets/www
 # the workbench page goes inside the app, so the phone needs no computer (LocalServer serves it)
-cp ../index.html ../finlay_handwriting.json build/assets/www/
+cp ../index.html ../finlay_handwriting.json ../printer-sim.js build/assets/www/
 "$BT/aapt2" compile --dir res -o build/res.zip
 "$BT/aapt2" link -o build/unsigned.apk -I "$JAR" --manifest AndroidManifest.xml build/res.zip -A build/assets \
-    --java build/gen --min-sdk-version 26 --target-sdk-version 34 --version-code 2 --version-name 2.0 --auto-add-overlay
+    --java build/gen --min-sdk-version 26 --target-sdk-version 34 --version-code 3 --version-name 2.1 --auto-add-overlay
 javac -nowarn --release 11 -encoding UTF-8 -classpath "$JAR" -d build/classes \
     $(find src build/gen -name '*.java')
 "$BT/d8" --release --lib "$JAR" --min-api 26 --output build/dex $(find build/classes -name '*.class')
