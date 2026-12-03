@@ -140,6 +140,16 @@ graph TD
 * **Continuous Toolpaths**: Intelligent polyline stitching connects contours into continuous strokes, cutting pen lifts by up to 80% for silent and rapid plotting.
 * **Live Underlay Alignment**: Semi-transparent ghost underlay shows the original image beneath vector lines on the canvas to guarantee perfect alignment before printing.
 
+### 8. 🖨️ Virtual Kobra Neo (Printer tab)
+A light digital twin of the printer, in [`printer-sim.js`](./printer-sim.js), so you can try a page without paper, pen or OctoPrint.
+* **Where:** the **Printer** tab, or **Run on virtual printer** in the G-code tab. To make the whole workbench use it, pick **Virtual Kobra Neo** under **Machine → OctoPrint**. *Upload & print*, jog moves, babysteps, *Lift pen & pause* and the job monitor then all go to the simulator.
+* **Firmware:** the stock Neo (Marlin, V1.3.3) limits: max feed 300/300/4/25 mm/s, accel 500, travel accel 1000, jerk 5. It has a 16-block look-ahead planner with S-curve moves, homing with bump moves, soft endstops, and the 5×5 mesh (`G29`, `M420`, `M500`). It also does babystepping (`M290`) and Marlin's replies. Without a saved mesh, `M420 S1` fails the way the real printer does. *Forget saved mesh* lets you reproduce that.
+* **Machine:** the bed moves in Y, the head in X and the gantry in Z. The pen sits in a spring holder and leaves ink only where it really touches the paper. The bed has a slight dome and tilt, and a book appears under the paper in Book mode. Events list the moves where the pen was in the air during drawing, the travel moves that drag it, and the ones that push it in too far.
+* **Screen & knob:** a 320×240 screen in the stock layout (nozzle, bed, fan, Z offset, speed, Menu, Pause, Stop), plus a USB terminal.
+* **Light:** it is drawn with Canvas 2D, without three.js or WebGL, and the file only loads when it is first used. Nothing is drawn while the tab is hidden or the machine is still. The view is capped at 30 fps (Eco), and the ink lives in one fixed canvas. A 10-minute page simulates in under 0.1 s of CPU.
+
+The full simulator, with filament, heaters and motor load, is a separate project. This is the plotting subset.
+
 ---
 
 ## 📱 Phone App (Android, tested on Galaxy S23 Ultra)
