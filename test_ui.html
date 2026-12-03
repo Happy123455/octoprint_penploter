@@ -31,6 +31,46 @@
     </script>
     <!-- Opentype.js for custom TTF font parsing -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/opentype.js/1.3.4/opentype.min.js"></script>
+    <!--
+        Virtual Kobra Neo (printer-sim.js) — loaded only when it is first needed: opening the Printer tab, or a request
+        to the virtual printer. With "Virtual Kobra Neo" chosen under Machine → OctoPrint, the OctoPrint address becomes
+        sim://kobra-neo and every fetch to it is answered by the simulator instead of the network.
+    -->
+    <script>
+    window.PrinterSimBoot = (function () {
+        let loading = null;
+        const isVirtual = () => { try { return localStorage.getItem('plotter_target') === 'virtual'; } catch (e) { return false; } };
+        function hooks() {
+            const zh = () => getEffectiveZHeights(getSettings());
+            return {
+                getGcode: () => (typeof generatedGCode === 'string' ? generatedGCode : ''),
+                generate: () => generatePlotterGCode(true),
+                getPenDownZ: () => zh().effectiveZDown,
+                getDrawZ: () => { const z = zh(); return (z.effectiveZDown + z.effectiveZUp) / 2; },
+                getBook: () => zh().elevation,
+            };
+        }
+        function load() {
+            if (window.PrinterSim && window.PrinterSim.ready) return Promise.resolve(window.PrinterSim);
+            if (loading) return loading;
+            loading = new Promise((resolve, reject) => {
+                const s = document.createElement('script');
+                s.src = 'printer-sim.js?v=1';
+                s.onload = () => resolve(window.PrinterSim.init(document.getElementById('contentPrinter'), hooks()));
+                s.onerror = () => { loading = null; reject(new Error('Could not load printer-sim.js')); };
+                document.head.appendChild(s);
+            });
+            return loading;
+        }
+        const realFetch = window.fetch.bind(window);
+        window.fetch = function (input, init) {
+            const url = typeof input === 'string' ? input : (input && input.url) || '';
+            if (url.startsWith('sim://')) return load().then(ps => ps.api(url, init || {}));
+            return realFetch(input, init);
+        };
+        return { load, isVirtual };
+    })();
+    </script>
 
     <!--
         Design system
@@ -1215,6 +1255,10 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                                 <span class="link" id="testConnectionBtn">Test connection</span>
                             </div>
                             <div class="card-bd">
+                                <div class="seg w-full" id="printerTargetSeg" title="Where Upload &amp; print, jog moves and babysteps go">
+                                    <button type="button" class="seg-btn flex-1 justify-center" data-target="octoprint"><svg class="i-sm"><use href="#i-plug"/></svg>Real printer</button>
+                                    <button type="button" class="seg-btn flex-1 justify-center" data-target="virtual"><svg class="i-sm"><use href="#i-printer"/></svg>Virtual Kobra Neo</button>
+                                </div>
                                 <div>
                                     <label class="lbl" for="octoprintUrl">API URL</label>
                                     <input type="text" id="octoprintUrl" value="http://localhost:5000" class="field field-mono" placeholder="http://localhost:5000" />
@@ -1436,6 +1480,7 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                 <button id="tabDesigner" class="ws-tab"><svg class="i-sm"><use href="#i-pencil"/></svg>Font designer</button>
                 <button id="tabGcode" class="ws-tab"><svg class="i-sm"><use href="#i-code"/></svg>G-code</button>
                 <button id="tabLeveling" class="ws-tab"><svg class="i-sm"><use href="#i-layers"/></svg>Bed leveling</button>
+                <button id="tabPrinter" class="ws-tab" title="Virtual Kobra Neo: runs the G-code on a simulated printer — bed, gantry, pen, screen and firmware"><svg class="i-sm"><use href="#i-printer"/></svg>Printer</button>
                 <button id="tabHelp" class="ws-tab"><svg class="i-sm"><use href="#i-help"/></svg>Guide</button>
             </div>
 
@@ -1738,6 +1783,7 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                             <label class="check-row text-[11px]" title="Show pen-up travel moves already made"><input type="checkbox" id="gsimTravel" class="check" />Travel</label>
                             <label class="check-row text-[11px]" title="Show the strokes still to come, faintly"><input type="checkbox" id="gsimGhost" class="check" checked />Still to write</label>
                             <button id="gsimRegen" type="button" class="btn btn-sm btn-secondary ml-auto" title="Generate the G-code for the current page again and load it"><svg class="i-sm"><use href="#i-rotate-ccw"/></svg>Regenerate</button>
+                            <button id="gsimToPrinter" type="button" class="btn btn-sm btn-primary" title="Run this G-code on the virtual Kobra Neo (Printer tab)"><svg class="i-sm"><use href="#i-printer"/></svg>Run on virtual printer</button>
                         </div>
                         <div id="gsimStage" class="relative flex-1 min-h-0 bg-slate-900" style="touch-action:none;">
                             <canvas id="gsimCanvas" class="absolute inset-0 w-full h-full"></canvas>
@@ -1779,6 +1825,11 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                         </div>
                     </div>
                     <pre class="hidden h-[38%] shrink-0 overflow-auto p-4 text-xs code-font text-emerald-400 bg-slate-950 select-text leading-relaxed" id="gcodeOutput">// No G-code generated yet. Click "Generate & Print" or "G-code only" in the left panel.</pre>
+                </div>
+
+                <!-- Tab: Virtual Kobra Neo (filled by printer-sim.js the first time it opens) -->
+                <div id="contentPrinter" class="hidden flex-1 flex flex-col min-h-0">
+                    <div class="flex-1 flex items-center justify-center text-sm text-slate-500">Loading the virtual printer…</div>
                 </div>
 
                 <!-- Tab: Mounting & calibration guide -->
@@ -3933,12 +3984,14 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
         const contentGcode = document.getElementById('contentGcode');
         const contentLeveling = document.getElementById('contentLeveling');
         const contentHelp = document.getElementById('contentHelp');
+        const tabPrinter = document.getElementById('tabPrinter');
+        const contentPrinter = document.getElementById('contentPrinter');
 
         function switchTab(activeBtn, activePane) {
-            [tabCanvas, tabDesigner, tabGcode, tabLeveling, tabHelp].forEach(btn => {
+            [tabCanvas, tabDesigner, tabGcode, tabLeveling, tabPrinter, tabHelp].forEach(btn => {
                 btn.className = "ws-tab";
             });
-            [contentCanvas, contentDesigner, contentGcode, contentLeveling, contentHelp].forEach(pane => {
+            [contentCanvas, contentDesigner, contentGcode, contentLeveling, contentPrinter, contentHelp].forEach(pane => {
                 pane.classList.add('hidden');
             });
             
@@ -3960,6 +4013,10 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
         tabGcode.addEventListener('click', () => switchTab(tabGcode, contentGcode));
         tabLeveling.addEventListener('click', () => switchTab(tabLeveling, contentLeveling));
         tabHelp.addEventListener('click', () => switchTab(tabHelp, contentHelp));
+        tabPrinter.addEventListener('click', () => {
+            switchTab(tabPrinter, contentPrinter);
+            PrinterSimBoot.load().catch(e => showToast(e.message, 'error'));
+        });
 
 
         // --- BUBBLE EXPLAIN MODAL ---
@@ -10802,6 +10859,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         }
         
         function getCleanOctoprintUrl() {
+            if (window.PrinterSimBoot && PrinterSimBoot.isVirtual()) return 'sim://kobra-neo';
             let urlVal = octoprintUrlInput.value.trim();
             if (!urlVal) return "";
             // served by sync_server.py: it forwards /octoprint/... to this address (resolved once on that computer,
@@ -10934,7 +10992,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         async function quietConnectionCheck() {
             const url = getCleanOctoprintUrl();
             const apiKey = octoprintApiKeyInput.value.trim();
-            if (!url || !apiKey || document.hidden) return;
+            if (!url || (!apiKey && !url.startsWith('sim://')) || document.hidden) return;
             if (/^Connecting/i.test(octoprintConnStatus.textContent)) return;
             try {
                 const res = await fetch(`${url}/api/version`, { headers: { 'X-Api-Key': apiKey } });
@@ -18255,6 +18313,32 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
             $('gsimCodeToggle').querySelector('svg').style.transform = hidden ? '' : 'rotate(90deg)';
         });
         window.gcodeSimLoad = load;
+    })();
+    </script>
+    <script>
+    // ================= VIRTUAL KOBRA NEO: printer choice + "Run on virtual printer" =================
+    (function () {
+        const $ = id => document.getElementById(id);
+        const seg = $('printerTargetSeg');
+        const fields = ['octoprintUrl', 'octoprintApiKey'].map($).filter(Boolean);
+        function apply(target, user) {
+            try { localStorage.setItem('plotter_target', target); } catch (e) {}
+            const virt = target === 'virtual';
+            seg.querySelectorAll('[data-target]').forEach(b => b.classList.toggle(b.dataset.target === 'virtual' ? 'seg-on-accent' : 'seg-on', b.dataset.target === target));
+            fields.forEach(f => { f.disabled = virt; f.closest('div').classList.toggle('opacity-40', virt); });
+            if (user && typeof quietConnectionCheck === 'function') quietConnectionCheck();
+            if (user) showToast(virt ? 'Printing now goes to the virtual Kobra Neo (Printer tab).' : 'Printing goes to OctoPrint again.', 'info');
+        }
+        if (seg) {
+            seg.querySelectorAll('[data-target]').forEach(b => b.addEventListener('click', () => apply(b.dataset.target, true)));
+            apply(PrinterSimBoot.isVirtual() ? 'virtual' : 'octoprint', false);
+        }
+        const go = $('gsimToPrinter');
+        if (go) go.addEventListener('click', async () => {
+            if (!generatedGCode && !generatePlotterGCode(true)) return;
+            $('tabPrinter').click();
+            try { (await PrinterSimBoot.load()).run(generatedGCode, 'kobra_neo_plotter.gcode'); } catch (e) { showToast(e.message, 'error'); }
+        });
     })();
     </script>
 </body>
