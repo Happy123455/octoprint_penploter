@@ -1500,6 +1500,12 @@ We solved the outline "bubble" text issue by rendering true single-stroke vector
                             <button id="topClickModeGraphPins" type="button" class="hidden seg-btn seg-btn-go" title="Drag 4 corner alignment pins to align the graph photo"><svg class="i-sm"><use href="#i-pin"/></svg>Align graph photo</button>
                         </div>
 
+                        <!-- Shown while a print runs: every pen move is refused until it ends -->
+                        <span id="printLockBadge" class="hidden chip chip-warn gap-1.5" title="While printing, taps, jumps, keyboard jogs, homing and aiming can't move the pen. Babysteps and Lift pen &amp; pause still work.">
+                            🔒 Printing · pen locked
+                            <button id="btnPrintUnlock" type="button" class="underline decoration-dotted hover:text-white" title="Only if the print has really ended and the lock didn't clear by itself">Unlock</button>
+                        </span>
+
                         <!-- Graph photo opacity quick toggle -->
                         <div id="topOpacityContainer" class="hidden">
                             <button id="btnTopCycleOpacity" type="button" class="btn btn-sm border-emerald-800/80 bg-emerald-950/50 text-emerald-300 hover:text-white font-mono" title="Cycle photo opacity (Press 'O')">
@@ -11000,10 +11006,22 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
                 const data = await res.json();
                 octoprintConnStatus.textContent = `Connected to OctoPrint v${data.server}`;
                 octoprintConnStatus.className = "text-[11px] text-emerald-400 text-center font-semibold";
+                adoptRunningJob();
             } catch (e) {
                 octoprintConnStatus.textContent = "Connection Failed";
                 octoprintConnStatus.className = "text-[11px] text-red-400 text-center";
             }
+        }
+        // a job already running (started before this page was opened, or from another device) locks pen moves too
+        async function adoptRunningJob() {
+            if (jobPollingInterval) return;
+            try {
+                const url = getCleanOctoprintUrl();
+                const res = await fetch(`${url}/api/job`, { headers: { 'X-Api-Key': octoprintApiKeyInput.value.trim() } });
+                if (!res.ok) return;
+                const data = await res.json();
+                if (/^(Printing|Paused|Pausing|Resuming)/.test(data.state || '') && !jobPollingInterval) startJobCompletionMonitor();
+            } catch (e) {}
         }
         setTimeout(quietConnectionCheck, 1500);
         setInterval(quietConnectionCheck, 30000);
@@ -11151,10 +11169,58 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         let jobPollingInterval = null;
         let isCurrentlyPrinting = false;
 
+        // --- PRINT LOCK ---
+        // While a job runs, nothing in the workbench may move the pen: canvas taps, jumps, keyboard jogs, homing and
+        // aiming (tilt / glide on the phone) are refused, and the canvas switches from "Move pen" to "Edit font".
+        // Babysteps, speed changes and "Lift pen & pause" still work. The lock ends when the job ends.
+        const printLock = { on: false, prevMode: null, lastToast: 0 };
+        const MOTION_GCODE = /^\s*(G0|G1|G2|G3|G28|G29|G30|G91|G92|M18|M84)\b/i;
+        function penLocked(quiet) {
+            if (!printLock.on) return false;
+            if (!quiet && performance.now() - printLock.lastToast > 2500) {
+                printLock.lastToast = performance.now();
+                showToast("🔒 Printing: the pen can't be moved until the print finishes. (Lift pen & pause still works.)", "warning");
+            }
+            return true;
+        }
+        function setPrintLock(on) {
+            if (printLock.on === on) return;
+            printLock.on = on;
+            if (on) {
+                cancelPendingJog();
+                printerQ.items = printerQ.items.filter(it => !it.commands.some(c => MOTION_GCODE.test(c)));
+                if (isFpsCalibMode) exitFpsCalibMode(false);
+                if (canvasClickMode === 'jog') { printLock.prevMode = 'jog'; setCanvasClickMode('edit', true); }
+            } else {
+                if (printLock.prevMode && canvasClickMode === 'edit') setCanvasClickMode(printLock.prevMode, true);
+                printLock.prevMode = null;
+            }
+            updatePrintLockUI();
+            if (typeof renderPreview === 'function') renderPreview();
+        }
+        function updatePrintLockUI() {
+            const badge = document.getElementById('printLockBadge');
+            if (badge) badge.classList.toggle('hidden', !printLock.on);
+            ['topClickModeJog', 'clickModeJog'].forEach(id => {
+                const b = document.getElementById(id);
+                if (!b) return;
+                b.style.opacity = printLock.on ? '0.4' : '';
+                b.style.cursor = printLock.on ? 'not-allowed' : '';
+                b.title = printLock.on ? 'Locked while printing' : 'Click anywhere on canvas to move pen nozzle';
+            });
+        }
+
+        document.getElementById('btnPrintUnlock').addEventListener('click', () => {
+            if (!confirm('Unlock pen moves now?\n\nOnly do this if the print has really ended. Moving the pen during a print ruins it.')) return;
+            setPrintLock(false);
+            showToast('Pen moves unlocked.', 'info');
+        });
+
         function startJobCompletionMonitor() {
             if (jobPollingInterval) clearInterval(jobPollingInterval);
             isCurrentlyPrinting = true;
-            
+            setPrintLock(true);
+
             jobPollingInterval = setInterval(() => {
                 const url = getCleanOctoprintUrl();
                 const apiKey = octoprintApiKeyInput.value.trim();
@@ -11173,10 +11239,17 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
                     
                     if (state === "Printing") {
                         isCurrentlyPrinting = true;
+                    } else if (/Offline|Error|Closed/i.test(state || '')) {
+                        // the printer dropped out: the job is over, but there is nothing to park or reset
+                        isCurrentlyPrinting = false;
+                        clearInterval(jobPollingInterval);
+                        jobPollingInterval = null;
+                        setPrintLock(false);
                     } else if (isCurrentlyPrinting && (state === "Operational" || state === "Finishing" || completion >= 100)) {
                         isCurrentlyPrinting = false;
                         clearInterval(jobPollingInterval);
                         jobPollingInterval = null;
+                        setPrintLock(false);
                         // Hardware already parked via G-code end sequence; do not send G28 twice!
                         executePostPrintAutomation(false);
                     }
@@ -11588,6 +11661,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         }
         // an aiming move: only the newest target matters
         function queueJogTo(x, y, feed = 6000) {
+            if (penLocked(true)) return;
             printerQ.jog = { x, y, feed };
             pqPump();
         }
@@ -11598,7 +11672,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         // send an aiming move that hasn't gone out yet ahead of the next command (before a capture lifts the pen)
         function flushPendingJog() {
             const j = printerQ.jog;
-            if (!j) return;
+            if (!j || penLocked(true)) return;
             printerQ.jog = null;
             printerQ.items.push({ commands: ['G90', `G0 X${j.x.toFixed(2)} Y${j.y.toFixed(2)} F${j.feed}`] });
         }
@@ -11607,6 +11681,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
                 showToast("Enter OctoPrint API URL to control printer", "warning");
                 return;
             }
+            if (commands.some(c => MOTION_GCODE.test(c)) && penLocked()) return;
             printerQ.items.push({ commands });
             pqPump();
         }
@@ -11711,6 +11786,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         // height. The pen is lowered again at the destination when it was lowered before, or when opts.aim asks
         // for it (automatic steps between calibration points) and "Lower at each point" is on.
         function moveSafely(x, y, opts = {}) {
+            if (penLocked()) return { x: jogVirtualX, y: jogVirtualY };
             cancelPendingJog();   // a stale aiming move must never follow this travel
             const clampedX = Math.max(-16.6, Math.min(220.0, x));
             const clampedY = Math.max(0.0, Math.min(220.0, y));
@@ -11740,6 +11816,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
                 showToast("Point coordinates not set!", "warning");
                 return;
             }
+            if (penLocked()) return;
             const t = moveSafely(x, y, opts);
             if (typeof renderPreview === 'function') renderPreview();
             showToast(`✈️ Moving pen to X: ${t.x.toFixed(2)}, Y: ${t.y.toFixed(2)}${calibAim.lowered ? ' (lowered to aim)' : ''}`, "info", { quiet: true });
@@ -11748,6 +11825,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         document.getElementById('btnJogHome').addEventListener('click', homePrinter);
 
         function performJumpYDown(opts = {}) {
+            if (penLocked()) return;
             const distance = parseFloat(document.getElementById('jumpYDistanceInput').value) || 146.0;
             moveSafely(jogVirtualX, Math.max(0.0, jogVirtualY - distance), opts);
             triggerPreviewUpdate();
@@ -11755,6 +11833,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         }
 
         function performJumpXRight(opts = {}) {
+            if (penLocked()) return;
             const distance = parseFloat(document.getElementById('jumpXDistanceInput').value) || 168.5;
             moveSafely(Math.min(220.0, jogVirtualX + distance), jogVirtualY, opts);
             triggerPreviewUpdate();
@@ -12138,6 +12217,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         }
 
         function enterFpsCalibMode() {
+            if (penLocked()) return;
             const nextIdx = getNextUnsetCalibPointIndex();
             if (nextIdx === null) {
                 showToast("All 4 calibration points are already set! Reset them first to calibrate.", "warning");
@@ -13031,6 +13111,7 @@ This is a live preview test demonstrating perfect line alignment. By virtualizin
         const topClickModeEdit = document.getElementById('topClickModeEdit');
         
         function setCanvasClickMode(mode, silent = false) {
+            if (mode === 'jog' && penLocked()) return;   // "Move pen" stays off while printing
             canvasClickMode = mode;
             if (btnClickModeJog) {
                 btnClickModeJog.className = mode === 'jog' 
@@ -14271,7 +14352,7 @@ Do not include any chat commentary, explanation, or markdown code fences (e.g. d
             }
             
             // w, a, s, d for precise 0.1mm jog target adjustments (only when zoom >= 10.0)
-            if (zoomScale >= 10.0) {
+            if (zoomScale >= 10.0 && !(/^[wasd]$/i.test(e.key) && penLocked())) {
                 let moved = false;
                 if (e.key === 'w' || e.key === 'W') {
                     jogVirtualY = Math.min(220.0, jogVirtualY + 0.1);
